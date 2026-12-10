@@ -21,7 +21,9 @@ import argparse
 import math
 import os
 import sys
+from itertools import cycle, groupby
 from collections import OrderedDict, defaultdict
+from itertools import product
 
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -64,6 +66,7 @@ NUMBER_STYLE = "id"
 F_TYPE, F_SUBZ, F_INDT = "Type", "SUBZONA", "IND_TYPE"
 F_AREA, F_PHASE, F_PARCEL = "Area_sqm", "Phase", "Parcel_ID"
 F_POP, F_POPTYPE = "Pop_Total", "Pop_Type"
+F_BCR, F_FAR, F_HEIGHT, F_GOSR, F_GFA = "BCR (%)", "FAR", "Max Height", "GOSR (%)", "GFA_sqm"
 ROAD = "Road"
 SALEABLE, NON_SALEABLE = "Saleable", "Non-Saleable"
 
@@ -97,7 +100,7 @@ SHORT = {  # chart labels
     "Agro Processing": "Agro", "Food Processing": "Food",
 }
 
-_fallback = iter(FALLBACK_COLORS * 10)
+_fallback = cycle(FALLBACK_COLORS)
 BASE_COLORS = dict(COLORS)
 
 
@@ -107,7 +110,7 @@ def set_palette(mapping=None):
     COLORS.clear()
     COLORS.update(BASE_COLORS)
     COLORS.update(mapping or {})
-    _fallback = iter(FALLBACK_COLORS * 10)
+    _fallback = cycle(FALLBACK_COLORS)
 
 
 def color_of(name):
@@ -174,45 +177,75 @@ def ordered(keys, preferred):
     return [k for k in preferred if k in keys] + sorted(k for k in keys if k not in preferred)
 
 
+def group_key(value):
+    value = clean(value)
+    return "(unspecified)" if value is None else str(value)
+
+
 def summarise(rows, site_total):
     by = defaultdict(float)
     ind = defaultdict(float)
+    ind_by_group = defaultdict(lambda: defaultdict(float))
     pop = defaultdict(float)
     for r in rows:
         a = num(r.get(F_AREA))
-        by[(clean(r.get(F_TYPE)), clean(r.get(F_SUBZ)))] += a
-        if clean(r.get(F_SUBZ)) == "Industrial":
-            ind[clean(r.get(F_INDT)) or "(unspecified)"] += a
+        group, sub = group_key(r.get(F_TYPE)), group_key(r.get(F_SUBZ))
+        by[group, sub] += a
+        if sub == "Industrial":
+            subtype = group_key(r.get(F_INDT))
+            ind[subtype] += a
+            ind_by_group[group][subtype] += a
         if clean(r.get(F_POPTYPE)):
-            pop[clean(r.get(F_POPTYPE))] += num(r.get(F_POP))
-
-    sale = OrderedDict((s, by[(SALEABLE, s)]) for s in
-                       ordered({s for t, s in by if t == SALEABLE}, SALEABLE_ORDER))
-    nons = OrderedDict((s, by[(NON_SALEABLE, s)]) for s in
-                       ordered({s for t, s in by if t == NON_SALEABLE} | {ROAD}, NON_SALEABLE_ORDER))
+            pop[group_key(r.get(F_POPTYPE))] += num(r.get(F_POP))
     shp_total = sum(by.values())
     total = site_total if site_total else shp_total
     road_adj = total - shp_total          # rounding / plug difference goes to Road
-    nons[ROAD] = nons.get(ROAD, 0.0) + road_adj
-
-    other = {k: v for k, v in by.items() if k[0] not in (SALEABLE, NON_SALEABLE)}
-    return dict(sale=sale, nons=nons, total=total, shp_total=shp_total, road_adj=road_adj,
+    keys = {group for group, sub in by}
+    roads = [group for group, sub in by if sub == ROAD]
+    adjustment_label = ROAD
+    if NON_SALEABLE in roads or keys and keys <= {SALEABLE, NON_SALEABLE}:
+        adjustment_group = NON_SALEABLE
+    elif len(roads) == 1:
+        adjustment_group = roads[0]
+    else:
+        adjustment_group = adjustment_label = "Site adjustment"
+        while adjustment_group in keys:
+            adjustment_group += " (adjustment)"
+    if road_adj or (adjustment_group == NON_SALEABLE and NON_SALEABLE in keys):
+        by[adjustment_group, adjustment_label] += road_adj
+    groups = OrderedDict()
+    for group in ordered({g for g, s in by}, [SALEABLE, NON_SALEABLE]):
+        preferred = SALEABLE_ORDER if group == SALEABLE else NON_SALEABLE_ORDER if group == NON_SALEABLE else []
+        groups[group] = OrderedDict((sub, by[group, sub]) for sub in
+                                    ordered({s for g, s in by if g == group}, preferred))
+    spellings = defaultdict(set)
+    for field in (F_TYPE, F_SUBZ, F_INDT, F_PHASE, F_POPTYPE):
+        for row in rows:
+            value = group_key(row.get(field))
+            spellings[field, value.casefold()].add(value)
+    exact_values = {value for forms in spellings.values() if len(forms) > 1 for value in forms}
+    return dict(sale=groups.get(SALEABLE, {}), nons=groups.get(NON_SALEABLE, {}), groups=groups,
+                exact_values=exact_values,
+                ind_by_group={g: dict(sorted(items.items())) for g, items in ind_by_group.items()},
+                total=total, shp_total=shp_total, road_adj=road_adj,
+                adjustment_group=adjustment_group, adjustment_label=adjustment_label,
                 ind=OrderedDict(sorted(ind.items())), pop=OrderedDict(sorted(pop.items())),
-                other=other)
+                other={})
 
 
 def phasing_data(rows, S):
     """{phase: {SUBZONA: sqm}}; the Road adjustment goes to the last phase (as in Excel)."""
     acc = defaultdict(lambda: defaultdict(float))
     for r in rows:
-        acc[clean(r.get(F_PHASE)) or "(No phase)"][clean(r.get(F_SUBZ))] += num(r.get(F_AREA))
+        phase = clean(r.get(F_PHASE))
+        acc[str(phase) if phase is not None else "(No phase)"][group_key(r.get(F_SUBZ))] += num(r.get(F_AREA))
     phases = sorted(acc)
     real = [p for p in phases if p != "(No phase)"]
     out = OrderedDict()
     for p in phases:
         subs = acc[p]
-        if real and p == real[-1]:
-            subs[ROAD] += S["road_adj"]
+        if S["road_adj"] and p == (real or phases)[-1]:
+            subs[S["adjustment_label"]] += S["road_adj"]
         out[p] = OrderedDict((s, subs[s]) for s in ordered(set(subs), CHART_ORDER))
     return out
 
@@ -220,19 +253,21 @@ def phasing_data(rows, S):
 def intensity_rows(rows):
     """Parcel rows for the Intensitas sheet, grouped Type > SUBZONA > Parcel_ID."""
     out = []
-    for t in (SALEABLE, NON_SALEABLE):
-        grp = [r for r in rows if clean(r.get(F_TYPE)) == t and clean(r.get(F_PARCEL))]
-        subs = ordered({clean(r.get(F_SUBZ)) for r in grp},
-                       SALEABLE_ORDER if t == SALEABLE else NON_SALEABLE_ORDER)
-        for s in subs:
-            for r in sorted((r for r in grp if clean(r.get(F_SUBZ)) == s), key=lambda q: str(q.get(F_PARCEL))):
-                area, far, bcr = num(r.get(F_AREA)), r.get("FAR"), r.get("BCR (%)")
-                out.append(dict(Type=t, SUBZONA=s, Parcel_ID=clean(r.get(F_PARCEL)),
-                                Phase=clean(r.get(F_PHASE)), BCR=bcr or None, FAR=far or None,
-                                MaxH=r.get("Max Height") or None, GOSR=r.get("GOSR (%)") or None,
-                                Area=area, GFA=num(far) * area if far else None,
-                                Footprint=num(bcr) / 100 * area if bcr else None,
-                                Pop=num(r.get(F_POP)) or None))
+    parcels = defaultdict(lambda: defaultdict(list))
+    for row in rows:
+        if clean(row.get(F_PARCEL)) is not None:
+            parcels[group_key(row.get(F_TYPE))][group_key(row.get(F_SUBZ))].append(row)
+    for t in ordered(parcels, [SALEABLE, NON_SALEABLE]):
+        for s in ordered(parcels[t], SALEABLE_ORDER + NON_SALEABLE_ORDER):
+            for r in sorted(parcels[t][s], key=lambda q: str(q[F_PARCEL])):
+                area = num(r.get(F_AREA))
+                far, bcr, gfa = (clean(r.get(f)) for f in (F_FAR, F_BCR, F_GFA))
+                out.append(dict(Type=t, SUBZONA=s, Parcel_ID=r[F_PARCEL], Phase=clean(r.get(F_PHASE)),
+                                BCR=bcr, FAR=far, MaxH=clean(r.get(F_HEIGHT)), GOSR=clean(r.get(F_GOSR)),
+                                Area=area, SourceGFA=gfa,
+                                GFA=num(gfa) if gfa is not None else (num(far) * area if far is not None else None),
+                                Footprint=num(bcr) / 100 * area if bcr is not None else None,
+                                Pop=clean(r.get(F_POP))))
     return out
 
 
@@ -258,6 +293,8 @@ def header(ws, row, col, labels):
 
 
 def colored_label(cell, hex_, bold=False):
+    if cell.data_type == "f":
+        cell.data_type = "s"
     cell.fill = fill(hex_)
     cell.font = Font(bold=bold, color="FFFFFF" if is_dark(hex_) else "000000")
     cell.border = BOX
@@ -277,6 +314,58 @@ def _cf_value_rules(ws, ref, scheme):
             font=Font(color="FFFFFF" if is_dark(hx) else "000000")))
 
 
+def _sumifs(amount, *ranges_and_values, exact_values=()):
+    """Build exact, literal criteria, including blank records under the display label."""
+    choices = []
+    for cell_range, value in ranges_and_values:
+        escaped = value.replace("~", "~~").replace("*", "~*").replace("?", "~?").replace('"', '""')
+        criteria = [f'{cell_range},"={escaped}"']
+        if value in ("(unspecified)", "(No phase)"):
+            criteria.append(f'{cell_range},"="')
+        choices.append(criteria)
+    if any(value in exact_values for _, value in ranges_and_values):
+        factors = []
+        for cell_range, value in ranges_and_values:
+            quoted = value.replace('"', '""')
+            match = f'EXACT({cell_range}&"","{quoted}")'
+            if value in ("(unspecified)", "(No phase)"):
+                match = f'({match}+({cell_range}=""))'
+            factors.append(f"--({match})")
+        return "=SUMPRODUCT(" + ",".join([amount] + factors) + ")"
+    return "=" + "+".join(f"SUMIFS({amount},{','.join(args)})" for args in product(*choices))
+
+
+def _industrial_chart(wb, fields, S):
+    if not S["ind"]:
+        return
+    from openpyxl.chart import PieChart, Reference
+    from openpyxl.chart.series import DataPoint
+    ws = wb.create_sheet("Industrial chart")
+    header(ws, 1, 1, ["Industrial type", "Area (sqm)"])
+
+    def source(field):
+        escaped = "".join(("'" if ch in "[]#'@" else "") + ch for ch in field)
+        return f"{SOURCE_TABLE}[{escaped}]"
+
+    pie = PieChart()
+    for row, subtype in enumerate(S["ind"], 2):
+        colored_label(ws.cell(row, 1, subtype), color_of(subtype))
+        criteria = [(source(F_SUBZ), "Industrial")]
+        if F_INDT in fields:
+            criteria.append((source(F_INDT), subtype))
+        ws.cell(row, 2, _sumifs(source(F_AREA), *criteria, exact_values=S["exact_values"])).number_format = FMT_SQM
+    pie.add_data(Reference(ws, min_col=2, min_row=1, max_row=ws.max_row), titles_from_data=True)
+    pie.set_categories(Reference(ws, min_col=1, min_row=2, max_row=ws.max_row))
+    for idx, subtype in enumerate(S["ind"]):
+        point = DataPoint(idx=idx)
+        point.graphicalProperties.solidFill = color_of(subtype)
+        pie.series[0].data_points.append(point)
+    pie.title = "Industrial area by type"
+    ws.add_chart(pie, "D2")
+    ws.column_dimensions["A"].width = 30
+    ws.column_dimensions["B"].width = 16
+
+
 def _base_workbook(fields, rows, S, colors):
     """Source (raw attribute table as an Excel table), Colours legend, Checks."""
     wb = Workbook()
@@ -284,14 +373,18 @@ def _base_workbook(fields, rows, S, colors):
     src.title = "Source"
     real = [f for f in fields if any(f in r for r in rows)]  # fields that exist in the layer
     src.append(real)
-    for r in rows:
-        src.append([clean(r.get(f)) if not isinstance(r.get(f), (int, float)) else r.get(f) for f in real])
+    for i, r in enumerate(rows, start=2):
+        for j, field in enumerate(real, start=1):
+            cell = src.cell(i, j, clean(r.get(field)))
+            if cell.data_type == "f":
+                cell.data_type = "s"
     n = len(rows) + 1
     last = get_column_letter(len(real))
     from openpyxl.worksheet.table import Table, TableStyleInfo
     tbl = Table(displayName=SOURCE_TABLE, ref=f"A1:{last}{n}")
     tbl.tableStyleInfo = TableStyleInfo(name="TableStyleLight1", showRowStripes=False)
     src.add_table(tbl)
+    _industrial_chart(wb, real, S)
     src.freeze_panes = "A2"
     for j, f in enumerate(real, start=1):
         src.column_dimensions[get_column_letter(j)].width = max(10, min(30, len(f) + 4))
@@ -368,6 +461,9 @@ def _base_workbook(fields, rows, S, colors):
 def write_excel(path, fields, rows, S, site_total, colors, pivots=True, log=print):
     """Source sheet = raw attributes; summary sheets = Excel pivot tables on the Source
     table (built by Excel itself). Without Excel: SUMIFS formula sheets instead."""
+    if pivots and S["exact_values"]:
+        log("Using formula sheets because Excel pivots merge names that differ only by case.")
+        pivots = False
     if pivots:
         wb, issues, real = _base_workbook(fields, rows, S, colors)
         for k, name in enumerate(PIVOT_SHEETS):
@@ -417,8 +513,39 @@ def _pivots_in_excel(xl, path, fields, S, site_total, colors, log):
         dec, th = xl.International(3), xl.International(4)
         F_INT, F_2, F_PCT = f"#{th}##0", f"#{th}##0{dec}00", f"0{dec}0%"
         wb = xl.Workbooks.Open(os.path.abspath(path))
-        pc = wb.PivotCaches().Create(1, SOURCE_TABLE, 5)  # xlDatabase, table -> grows with the data
+        source = wb.Worksheets("Source").ListObjects(SOURCE_TABLE)
+        columns = {field: f"RC{i}" for i, field in enumerate(fields, 1)}
         have = set(fields)
+
+        def calculated_column(label, formula):
+            existing = {name.casefold() for name in have}
+            candidate = label
+            number = 2
+            while candidate.casefold() in existing:
+                candidate = f"{label} {number}"
+                number += 1
+            column = source.ListColumns.Add()
+            column.Name = candidate
+            column.DataBodyRange.FormulaR1C1 = "=" + formula
+            name = str(column.Name)
+            have.add(name)
+            return name
+
+        area_ref = columns[F_AREA]
+        ha_field = calculated_column("Report hectares", f"{area_ref}/10000")
+        gfa_field, footprint_field = F_GFA, None
+        if F_FAR in columns:
+            far_ref = columns[F_FAR]
+            formula = f'IF({far_ref}="","",{far_ref}*{area_ref})'
+            if F_GFA in columns:
+                gfa_ref = columns[F_GFA]
+                formula = f'IF({gfa_ref}="",{formula},{gfa_ref})'
+            gfa_field = calculated_column("Report floor area", formula)
+        if F_BCR in columns:
+            bcr_ref = columns[F_BCR]
+            footprint_field = calculated_column("Report footprint", f'IF({bcr_ref}="","",{bcr_ref}*{area_ref}/100)')
+        xl.Calculate()
+        pc = wb.PivotCaches().Create(1, SOURCE_TABLE, 5)  # xlDatabase, table -> grows with the data
         SUM, MAX, PCT_TOTAL, PCT_COL = -4157, -4136, 8, 7
 
         def bgr(hx):
@@ -469,6 +596,8 @@ def _pivots_in_excel(xl, path, fields, S, site_total, colors, log):
             for field, caption, func, calc, fmt in data:
                 if field not in have:
                     continue
+                if caption.casefold() in {name.casefold() for name in have}:
+                    caption += " "
                 df = pt.AddDataField(pt.PivotFields(field), caption, func)
                 if calc:
                     df.Calculation = calc
@@ -486,14 +615,14 @@ def _pivots_in_excel(xl, path, fields, S, site_total, colors, log):
             if colors["field"] in rows_ and colors["field"] not in (F_TYPE, F_SUBZ, F_INDT):
                 colour_column(ws, pt, colors["field"], colors["scheme"])
             if F_TYPE in rows_:
-                order_items(pt, F_TYPE, [SALEABLE, NON_SALEABLE])
+                order_items(pt, F_TYPE, S["groups"])
             if F_SUBZ in rows_:
                 order_items(pt, F_SUBZ, SALEABLE_ORDER + NON_SALEABLE_ORDER)
             ws.Range("A3:N3000").Columns.AutoFit()  # not row 1: the title would widen column A
             return ws, pt
 
         area = [(F_AREA, "Area (sqm)", SUM, None, F_INT),
-                ("Area_Ha", "Area (Ha)", SUM, None, F_2),
+                (ha_field, "Area (Ha)", SUM, None, F_2),
                 (F_AREA, "% of total", SUM, PCT_TOTAL, F_PCT)]
         ws, pt = make("Overall MP", "ptOverall", "OVERALL MASTERPLAN - LAND USE (pivot of Source)",
                       [F_TYPE, F_SUBZ], area, subtotal_fields=(F_TYPE,))
@@ -501,7 +630,7 @@ def _pivots_in_excel(xl, path, fields, S, site_total, colors, log):
         c0 = pt.TableRange2.Column + pt.TableRange2.Columns.Count + 1
         cells = [("Site total (sqm)", site_total or "=" + ws.Cells(6, c0 + 1).Address()),
                  ("Total in data (sqm)", '=GETPIVOTDATA("Area (sqm)",$A$4)'),
-                 ("Adjustment added to Road on slides", f"={ws.Cells(5, c0 + 1).Address()}-{ws.Cells(6, c0 + 1).Address()}")]
+                 (f"Adjustment to {S['adjustment_label']} on slides", f"={ws.Cells(5, c0 + 1).Address()}-{ws.Cells(6, c0 + 1).Address()}")]
         for k, (lab, val) in enumerate(cells):
             ws.Cells(5 + k, c0).Value2 = lab
             if isinstance(val, str):
@@ -514,9 +643,9 @@ def _pivots_in_excel(xl, path, fields, S, site_total, colors, log):
         ws.Columns(c0).AutoFit()
         ws.Columns(c0 + 1).ColumnWidth = 14
 
-        if F_INDT in have:
+        if F_INDT in have and S["ind"]:
             make("Industrial", "ptIndustrial", "INDUSTRIAL BREAKDOWN (pivot of Source, filtered to Industrial)",
-                 [F_INDT], [(F_AREA, "Area (sqm)", SUM, None, F_INT), ("Area_Ha", "Area (Ha)", SUM, None, F_2),
+                 [F_INDT], [(F_AREA, "Area (sqm)", SUM, None, F_INT), (ha_field, "Area (Ha)", SUM, None, F_2),
                             (F_AREA, "% of Industrial", SUM, PCT_COL, F_PCT)], page=(F_SUBZ, "Industrial"))
         if F_PHASE in have:
             make("Phasing", "ptPhasing", "PHASING (pivot of Source)", [F_PHASE, F_SUBZ], area,
@@ -524,9 +653,11 @@ def _pivots_in_excel(xl, path, fields, S, site_total, colors, log):
         if F_PARCEL in have:
             make("Intensitas", "ptIntensitas", "INTENSITAS - parcel intensity (pivot of Source)",
                  [F_TYPE, F_SUBZ, F_PARCEL],
-                 [("BCR (%)", "BCR (%) ", MAX, None, "0"), ("FAR", "FAR ", MAX, None, f"0{dec}0#"),
-                  ("Max Height", "Max Height ", MAX, None, "0"), ("GOSR (%)", "GOSR (%) ", MAX, None, "0"),
-                  (F_AREA, "Area (sqm)", SUM, None, F_INT), ("GFA_sqm", "GFA (sqm)", SUM, None, F_INT),
+                 [(F_BCR, "BCR (%) ", MAX, None, "0"), (F_FAR, "FAR ", MAX, None, f"0{dec}0#"),
+                  (F_HEIGHT, "Max Height ", MAX, None, "0"), (F_GOSR, "GOSR (%) ", MAX, None, "0"),
+                  (F_AREA, "Area (sqm)", SUM, None, F_INT), (ha_field, "Area (Ha)", SUM, None, F_2),
+                  (gfa_field, "GFA (sqm)", SUM, None, F_INT),
+                  (footprint_field, "Max footprint (sqm)", SUM, None, F_INT),
                   (F_POP, "Population", SUM, None, F_INT)],
                  subtotal_fields=(F_TYPE,))
         if F_POPTYPE in have and F_POP in have:
@@ -580,41 +711,31 @@ def _formula_sheets(wb, fields, rows, S, site_total):
             if label_fill:
                 mp.cell(row, col).fill = fill(label_fill)
 
-    sale_hdr = r
-    sale_rows = list(range(r + 1, r + 1 + len(S["sale"])))
-    write_line(r, "SALEABLE", f"=SUM(B{sale_rows[0]}:B{sale_rows[-1]})", SALEABLE_HDR, True, SALEABLE_HDR)
-    for row, s in zip(sale_rows, S["sale"]):
-        write_line(row, s, f'=SUMIFS({AREA},{TYPE},"{SALEABLE}",{SUBZ},"{s}")', color_of(s))
-    r = sale_rows[-1] + 2
-
-    nons_hdr = r
-    nons_rows = list(range(r + 1, r + 1 + len(S["nons"])))
-    write_line(r, "NON-SALEABLE", f"=SUM(B{nons_rows[0]}:B{nons_rows[-1]})", NON_SALEABLE_HDR, True, NON_SALEABLE_HDR)
-    road_row = None
-    for row, s in zip(nons_rows, S["nons"]):
-        f = f'=SUMIFS({AREA},{TYPE},"{NON_SALEABLE}",{SUBZ},"{s}")'
-        if s == ROAD:
-            road_row = row
-            f += "+$B$ADJ"
-        write_line(row, s, f, color_of(s))
-    r = nons_rows[-1] + 2
+    for group, subs in S["groups"].items():
+        first, last = r + 1, r + len(subs)
+        hx = GROUP_COLORS.get(group) or color_of(group)
+        write_line(r, group, f"=SUM(B{first}:B{last})", hx, True, hx)
+        for row, sub in enumerate(subs, first):
+            formula = _sumifs(AREA, (TYPE, group), (SUBZ, sub), exact_values=S["exact_values"])
+            if (group, sub) == (S["adjustment_group"], S["adjustment_label"]):
+                formula += "+$B$ADJ"
+            write_line(row, sub, formula, color_of(sub))
+        r = last + 2
 
     total_row = r
-    data_sum = f"SUMIFS({AREA},{TYPE},\"{SALEABLE}\")+SUMIFS({AREA},{TYPE},\"{NON_SALEABLE}\")"
+    data_sum = f"SUM({AREA})"
     write_line(r, "GRAND TOTAL", site_total if site_total else f"={data_sum}", "000000", True, "000000")
     r += 2
     mp.cell(r, 1, "Site total (input)").font = Font(italic=True)
     mp.cell(r, 2, site_total if site_total else "(sum of data)")
     mp.cell(r + 1, 1, "Total in shapefile").font = Font(italic=True)
     mp.cell(r + 1, 2, f"={data_sum}").number_format = FMT_SQM
-    mp.cell(r + 2, 1, "Adjustment added to Road").font = Font(italic=True)
+    mp.cell(r + 2, 1, f"Adjustment to {S['adjustment_label']}").font = Font(italic=True)
     adj_row = r + 2
     mp.cell(adj_row, 2, f"=B{total_row}-B{r + 1}").number_format = "#,##0.00"
-    mp.cell(r + 3, 1, "Records with other Type").font = Font(italic=True)
-    mp.cell(r + 3, 2, len(S["other"]))
-    for row in mp.iter_rows():
+    for row in mp.iter_rows(min_col=2, max_col=4):
         for c in row:
-            if isinstance(c.value, str):
+            if c.data_type == "f":
                 c.value = c.value.replace("$TOTAL", f"${total_row}").replace("$ADJ", f"${adj_row}")
 
     # Industrial breakdown
@@ -623,8 +744,7 @@ def _formula_sheets(wb, fields, rows, S, site_total):
     ind_total = ind_rows[-1] + 1 if ind_rows else 4
     for row, t in zip(ind_rows, S["ind"]):
         colored_label(mp.cell(row, 6, t), color_of(t))
-        crit = f'"{t}"' if t != "(unspecified)" else '""'
-        mp.cell(row, 7, f'=SUMIFS({AREA},{SUBZ},"Industrial",{INDT},{crit})').number_format = FMT_SQM
+        mp.cell(row, 7, _sumifs(AREA, (SUBZ, "Industrial"), (INDT, t), exact_values=S["exact_values"])).number_format = FMT_SQM
         mp.cell(row, 8, f"=G{row}/10000").number_format = FMT_HA
         mp.cell(row, 9, f"=G{row}/$G${ind_total}").number_format = FMT_PCT
         mp.cell(row, 10, f"=G{row}/$B${total_row}").number_format = FMT_PCT
@@ -632,7 +752,7 @@ def _formula_sheets(wb, fields, rows, S, site_total):
     if ind_rows:
         mp.cell(ind_total, 7, f"=SUM(G{ind_rows[0]}:G{ind_rows[-1]})").number_format = FMT_SQM
     mp.cell(ind_total, 8, f"=G{ind_total}/10000").number_format = FMT_HA
-    mp.cell(ind_total, 9, f"=G{ind_total}/$G${ind_total}").number_format = FMT_PCT
+    mp.cell(ind_total, 9, f"=IFERROR(G{ind_total}/$G${ind_total},0)").number_format = FMT_PCT
     mp.cell(ind_total, 10, f"=G{ind_total}/$B${total_row}").number_format = FMT_PCT
     for row in range(4, ind_total + 1):
         for col in range(7, 11):
@@ -646,10 +766,10 @@ def _formula_sheets(wb, fields, rows, S, site_total):
     prow = p0
     for prow, t in enumerate(S["pop"], start=p0 + 1):
         mp.cell(prow, 6, t).border = BOX
-        c = mp.cell(prow, 7, f'=SUMIFS({POP},{POPT},"{t}")')
+        c = mp.cell(prow, 7, _sumifs(POP, (POPT, t), exact_values=S["exact_values"]))
         c.number_format, c.border = FMT_SQM, BOX
     mp.cell(prow + 1, 6, "Grand Total").font = Font(bold=True)
-    c = mp.cell(prow + 1, 7, f"=SUM(G{p0 + 1}:G{prow})")
+    c = mp.cell(prow + 1, 7, f"=SUM(G{p0 + 1}:G{prow})" if prow > p0 else 0)
     c.number_format, c.font = FMT_SQM, Font(bold=True)
 
     for col, w in zip("ABCDEFGHIJ", [22, 14, 12, 9, 3, 30, 14, 12, 15, 13]):
@@ -657,26 +777,22 @@ def _formula_sheets(wb, fields, rows, S, site_total):
 
     # ---- Phasing --------------------------------------------------------
     ph = wb.create_sheet("Phasing")
-    phases = sorted({clean(x.get(F_PHASE)) or "(No phase)" for x in rows})
-    last_phase = [p for p in phases if p != "(No phase)"][-1] if phases else None
-    header(ph, 1, 1, ["Phase", "SUBZONA", "Area (sqm)", "Area (Ha)", "% of Site"])
+    phases = phasing_data(rows, S)
+    last_phase = next((p for p in reversed(phases) if p != "(No phase)"), "(No phase)")
+    header(ph, 1, 1, [F_PHASE, F_SUBZ, "Area (sqm)", "Area (Ha)", "% of Site"])
     header(ph, 1, 8, ["Phase Summary", "Area (sqm)", "Area (Ha)", "% of Site"])
     r, sr = 2, 2
     tot_ref = f"'Overall MP'!$B${total_row}"
     adj_ref = f"'Overall MP'!$B${adj_row}"
-    for p in phases:
-        subs = ordered({clean(x.get(F_SUBZ)) for x in rows
-                        if (clean(x.get(F_PHASE)) or "(No phase)") == p}, CHART_ORDER)
-        if p == last_phase and ROAD not in subs:
-            subs.append(ROAD)
+    phase_totals = []
+    for p, subs in phases.items():
         first = r
-        pcrit = f'"{p}"' if p != "(No phase)" else '""'
         rowmap = {}
         for s in subs:
             ph.cell(r, 1, p if r == first else None).font = Font(bold=True)
             colored_label(ph.cell(r, 2, s), color_of(s))
-            f = f'=SUMIFS({AREA},{PHASE},{pcrit},{SUBZ},"{s}")'
-            if s == ROAD and p == last_phase:
+            f = _sumifs(AREA, (PHASE, p), (SUBZ, s), exact_values=S["exact_values"])
+            if s == S["adjustment_label"] and p == last_phase:
                 f += f"+{adj_ref}"
             ph.cell(r, 3, f).number_format = FMT_SQM
             ph.cell(r, 4, f"=C{r}/10000").number_format = FMT_HA
@@ -690,6 +806,7 @@ def _formula_sheets(wb, fields, rows, S, site_total):
             c.number_format = [FMT_SQM, FMT_HA, FMT_PCT][col - 3]
         ph.cell(r, 1).fill = ph.cell(r, 2).fill = fill(SUBTOTAL_GREY)
         ptot = r
+        phase_totals.append(f"C{ptot}")
         r += 2
         # summary block
         c = ph.cell(sr, 8, p.upper())
@@ -707,8 +824,7 @@ def _formula_sheets(wb, fields, rows, S, site_total):
             ph.cell(sr + k, 11, f"=I{sr + k}/{tot_ref}").number_format = FMT_PCT
         sr += 5
     ph.cell(r, 1, "Grand Total").font = Font(bold=True)
-    tot_cells = ",".join(f"C{x.row}" for x in ph["A"] if isinstance(x.value, str) and x.value.endswith(" Total"))
-    c = ph.cell(r, 3, f"=SUM({tot_cells})")
+    c = ph.cell(r, 3, "=SUM(" + ",".join(phase_totals) + ")" if phase_totals else 0)
     c.number_format, c.font = FMT_SQM, Font(bold=True)
     c = ph.cell(r, 4, f"=C{r}/10000")
     c.number_format, c.font = FMT_HA, Font(bold=True)
@@ -721,31 +837,25 @@ def _formula_sheets(wb, fields, rows, S, site_total):
     cols = ["Type", "SUBZONA", "Parcel_ID", "Phase", "BCR (%)", "FAR", "Max Height",
             "GOSR (%)", "Area (sqm)", "Area (Ha)", "GFA (sqm)", "Max Footprint (sqm)", "Pop_Total"]
     header(it, 1, 1, cols)
-    parcels = defaultdict(list)
-    for x in rows:
-        if clean(x.get(F_PARCEL)):
-            parcels[(clean(x.get(F_TYPE)), clean(x.get(F_SUBZ)))].append(x)
     r = 2
-    for t in (SALEABLE, NON_SALEABLE):
-        subs = ordered({s for (tt, s) in parcels if tt == t},
-                       SALEABLE_ORDER if t == SALEABLE else NON_SALEABLE_ORDER)
+    for t, parcels in groupby(intensity_rows(rows), key=lambda parcel: parcel["Type"]):
         t_first = r
-        for s in subs:
+        for s, subparcels in groupby(parcels, key=lambda parcel: parcel["SUBZONA"]):
             s_first = r
-            for x in sorted(parcels[(t, s)], key=lambda q: str(q.get(F_PARCEL))):
+            for x in subparcels:
                 it.cell(r, 1, t if r == t_first else None).font = Font(bold=True)
                 if r == s_first:
                     colored_label(it.cell(r, 2, s), color_of(s))
-                it.cell(r, 3, clean(x.get(F_PARCEL)))
-                it.cell(r, 4, clean(x.get(F_PHASE)))
-                for col, f in ((5, "BCR (%)"), (6, "FAR"), (7, "Max Height"), (8, "GOSR (%)")):
-                    v = x.get(f)
-                    it.cell(r, col, v if v not in (None, 0, "") else None)
-                it.cell(r, 9, num(x.get(F_AREA))).number_format = FMT_SQM
+                it.cell(r, 3, x["Parcel_ID"])
+                it.cell(r, 4, x["Phase"])
+                for col, field in enumerate(("BCR", "FAR", "MaxH", "GOSR"), start=5):
+                    it.cell(r, col, x[field])
+                it.cell(r, 9, x["Area"]).number_format = FMT_SQM
                 it.cell(r, 10, f"=I{r}/10000").number_format = "0.0000"
-                it.cell(r, 11, f'=IF(F{r}="","",F{r}*I{r})').number_format = FMT_SQM
+                gfa = x["GFA"] if x["SourceGFA"] is not None else f'=IF(F{r}="","",F{r}*I{r})'
+                it.cell(r, 11, gfa).number_format = FMT_SQM
                 it.cell(r, 12, f'=IF(E{r}="","",E{r}/100*I{r})').number_format = FMT_SQM
-                it.cell(r, 13, num(x.get(F_POP)) or None).number_format = FMT_SQM
+                it.cell(r, 13, x["Pop"]).number_format = FMT_SQM
                 r += 1
         it.cell(r, 1, f"{t} Total")
         for col, f in ((9, f"=SUM(I{t_first}:I{r - 1})"), (10, f"=I{r}/10000"),
@@ -765,13 +875,13 @@ def data_checks(rows, S):
     out = [("Polygons read", len(rows)),
            ("Sum of Area_sqm in shapefile", round(S["shp_total"], 2)),
            ("Site total used for GRAND TOTAL", round(S["total"], 2)),
-           ("Difference added to Road", round(S["road_adj"], 2))]
+           (f"Adjustment to {S['adjustment_label']}", round(S["road_adj"], 2))]
     diffs = [(clean(r.get(F_PARCEL)) or clean(r.get("Layer")), num(r.get(F_AREA)), r["_geom_area"])
              for r in rows]
     bad = [f"{p}: attr {a:,.0f} vs geom {g:,.0f}" for p, a, g in diffs if abs(a - g) > max(1.0, 0.001 * g)]
     out.append(("Area_sqm differs from polygon area (>0.1%)", "; ".join(bad) or "OK"))
-    no_type = [clean(r.get("Layer")) for r in rows if clean(r.get(F_TYPE)) not in (SALEABLE, NON_SALEABLE)]
-    out.append(("Records without Saleable/Non-Saleable Type", ", ".join(map(str, no_type)) or "OK"))
+    no_type = [clean(r.get("Layer")) for r in rows if clean(r.get(F_TYPE)) is None]
+    out.append((f"Records without {F_TYPE}", ", ".join(map(str, no_type)) or "OK"))
     no_sub = [clean(r.get("Layer")) for r in rows if not clean(r.get(F_SUBZ))]
     out.append(("Records without SUBZONA", ", ".join(map(str, no_sub)) or "OK"))
     no_ph = [clean(r.get(F_PARCEL)) or clean(r.get("Layer")) for r in rows if not clean(r.get(F_PHASE))]
@@ -781,14 +891,14 @@ def data_checks(rows, S):
         p = clean(r.get(F_PARCEL))
         if p:
             (dup if p in seen else seen).add(p)
-    out.append(("Duplicate Parcel_ID (areas are summed)", ", ".join(sorted(dup)) or "OK"))
+    out.append(("Duplicate Parcel_ID (areas are summed)", ", ".join(sorted(map(str, dup))) or "OK"))
     ind_no = [clean(r.get(F_PARCEL)) for r in rows
               if clean(r.get(F_SUBZ)) == "Industrial" and not clean(r.get(F_INDT))]
     out.append(("Industrial parcels without IND_TYPE", ", ".join(map(str, ind_no)) or "OK"))
     gfa_bad = []
     for r in rows:
-        far, gfa, a = r.get("FAR"), r.get("GFA_sqm"), num(r.get(F_AREA))
-        if far and gfa and a and abs(num(gfa) - num(far) * a) > max(10.0, 0.01 * num(far) * a):
+        far, gfa, a = clean(r.get(F_FAR)), clean(r.get(F_GFA)), num(r.get(F_AREA))
+        if far is not None and gfa is not None and abs(num(gfa) - num(far) * a) > max(10.0, 0.01 * num(far) * a):
             gfa_bad.append(f"{clean(r.get(F_PARCEL)) or clean(r.get('Layer'))}: {num(gfa):,.0f} vs {num(far) * a:,.0f}")
     out.append(("GFA_sqm differs from FAR x Area_sqm (>1%)", "; ".join(gfa_bad) or "OK"))
     return out
@@ -1004,140 +1114,140 @@ def callouts(items, cx, cy, r_out, size=8):
     return out
 
 
-def chart_series(S):
-    allv = OrderedDict(list(S["nons"].items()) + list(S["sale"].items()))
-    cats = [c for c in CHART_ORDER if c in allv] + [c for c in allv if c not in CHART_ORDER]
-    cats = [c for c in cats if allv[c] > 0]
-    return cats, [allv[c] for c in cats]
-
-
-def pie_labels(cats, vals, total, min_share=0.035):
-    return [f"{SHORT.get(c, c)}\n{fmt_pct(v / total)}" if v / total >= min_share else None
-            for c, v in zip(cats, vals)]
+def slide_groups(S):
+    if "groups" in S:
+        return S["groups"]
+    return {SALEABLE: S["sale"], NON_SALEABLE: S["nons"]}
 
 
 def title_item(title):
-    return T_(345591, 477838, 6000000, 900000, title, 40, False, "000000", "l", "t")
+    item = T_(345591, 365000, 8250000, 850000, title, 30, False, "000000", "l", "t")
+    item["slide_title"] = True
+    return item
+
+
+def program_table(S, detail=False):
+    groups = slide_groups(S)
+    by_group = S.get("ind_by_group", {SALEABLE: S["ind"]})
+    headers = ["Land use", "Area (sqm)", "Area (ha)", "% of site"]
+    widths = [1750000, 900000, 710000, 680000]
+    if detail:
+        headers.append("% of industry")
+        widths.append(850000)
+    rows = [[C_(t, 8, True, "000000", align="l" if i == 0 else "r")
+             for i, t in enumerate(headers)]]
+    total = S["total"]
+    industrial = sum(S["ind"].values())
+
+    def add(label, area, fill, subtotal=False, subtype=False):
+        cells = [C_(label, 8, subtotal, fill, indent=110000 if subtype else 0)]
+        values = [fmt_int(area), fmt_dec(area / 1e4), fmt_pct(area / total) if total else ""]
+        if detail:
+            values.append(fmt_pct(area / industrial) if subtype and industrial else "")
+        cells.extend(C_(v, 8, subtotal, fill if subtotal else None, align="r", bline="D9D9D9")
+                     for v in values)
+        rows.append(cells)
+
+    for group, subzones in groups.items():
+        fill = GROUP_COLORS[group] if group in GROUP_COLORS else color_of(group)
+        add(group, sum(subzones.values()), fill, subtotal=True)
+        for name, value in subzones.items():
+            add(name, value, color_of(name))
+            if detail and name == "Industrial":
+                for subtype, area in by_group.get(group, {}).items():
+                    add(subtype, area, color_of(subtype), subtype=True)
+    add("Grand total", total, "000000", subtotal=True)
+    top = 1430000
+    h = min(225000, (SLIDE_H - top - 260000) // len(rows))
+    font = min(8, max(1, h / 17000))
+    for cells in rows:
+        for cell, width in zip(cells, widths):
+            usable = width - 72000 - cell["indent"]
+            cell["size"] = min(font, max(1, usable / (max(1, len(cell["text"])) * 8000)))
+    return dict(t="table", left=345591, top=top, widths=widths,
+                rows=[dict(h=h, cells=cells) for cells in rows])
 
 
 def scene_summary(S, title="Land Use Summary"):
-    T = S["total"]
-    st, nt = sum(S["sale"].values()), sum(S["nons"].values())
-    big, small, gap = 173185, 124635, 135429
-    widths = [640000, 450000, 410000, 330000]
-    left, top = 6221586, 1766050
-
-    def nums(v, **kw):
-        return [C_(t, align="r", **kw) for t in (fmt_int(v), fmt_dec(v / 1e4), fmt_pct(v / T))]
-
-    rows = [dict(h=big, cells=[C_(fill="000000")] +
-                 [C_(t, 6, True, "000000", align="c") for t in ("Area (sqm)", "Area (Ha)", "%")])]
-    for lab, v, hx, items in (("SALEABLE", st, SALEABLE_HDR, S["sale"]),
-                              ("NON-SALEABLE", nt, NON_SALEABLE_HDR, S["nons"])):
-        rows.append(dict(h=big, cells=[C_(lab, 6, True, hx, "FFFFFF")] +
-                         nums(v, size=6, bold=True, fill=hx, color="FFFFFF")))
-        for k, val in items.items():
-            rows.append(dict(h=small, cells=[C_(k, 5, False, color_of(k), bline="FFFFFF")] +
-                             nums(val, size=5, bline="BFBFBF")))
-        rows.append(dict(h=gap, cells=[C_(size=5) for _ in widths]))
-    rows.append(dict(h=big, cells=[C_("GRAND TOTAL", 6, True, "000000")] +
-                     nums(T, size=6, bold=True, fill="000000")))
-    items = [title_item(title), dict(t="table", left=left, top=top, widths=widths, rows=rows)]
-
-    # pie inside a Saleable / Non-Saleable ring
-    cats, vals = chart_series(S)
-    d_out = 1_500_000
-    cx = left + sum(widths) // 2
-    cy = top + sum(r["h"] for r in rows) + 120_000 + d_out // 2
-    d_in = int(d_out * 0.74)
-    hole = d_in / d_out * 100
-    cols = [color_of(c) for c in cats]
-    items.append(dict(t="chart", kind="doughnut", cats=[NON_SALEABLE, SALEABLE], vals=[nt, st],
-                      colors=[GROUP_COLORS[NON_SALEABLE], GROUP_COLORS[SALEABLE]],
-                      cx=cx, cy=cy, d=d_out, hole=hole))
-    items.append(dict(t="chart", kind="pie", cats=cats, vals=vals, colors=cols,
-                      cx=cx, cy=cy, d=d_in, hole=None))
-    items += slice_labels(vals, pie_labels(cats, vals, T, 0.10), cols, cx, cy, d_in, "pie", size=5)
-    if T:
-        items += callouts([(f"NON-SALEABLE {fmt_pct(nt / T, 0)}", nt / T / 2),
-                           (f"SALEABLE {fmt_pct(st / T, 0)}", nt / T + st / T / 2)],
-                          cx, cy, d_out / 2, size=6)
+    items = [title_item(title), program_table(S)]
+    groups = slide_groups(S)
+    # Preserve parent-child order so the outer ring aligns with its inner slices.
+    slices = [(group, name, area) for group, values in groups.items()
+              for name, area in values.items() if area > 0]
+    if slices:
+        cats = [name for _, name, _ in slices]
+        vals = [area for _, _, area in slices]
+        cols = [color_of(c) for c in cats]
+        totals = {}
+        for group, _, area in slices:
+            totals[group] = totals.get(group, 0) + area
+        cx, cy, diameter = 6700000, 3100000, 3050000
+        items.append(dict(t="chart", kind="doughnut", cats=list(totals), vals=list(totals.values()),
+                          colors=[GROUP_COLORS[g] if g in GROUP_COLORS else color_of(g) for g in totals],
+                          cx=cx, cy=cy, d=diameter, hole=76))
+        inner = int(diameter * 0.76)
+        items.append(dict(t="chart", kind="pie", cats=cats, vals=vals, colors=cols,
+                          cx=cx, cy=cy, d=inner, hole=None))
+        total = sum(vals)
+        labels = [f"{SHORT.get(c, c)}\n{fmt_pct(v / total)}" if v / total >= 0.10 else None
+                  for c, v in zip(cats, vals)]
+        items += slice_labels(vals, labels, cols, cx, cy, inner, "pie", size=7)
     return dict(title=title, items=items)
 
 
-def scene_industrial(S, title="Land Use Program &\nIndustrial Breakdown"):
-    T = S["total"]
-    st, nt = sum(S["sale"].values()), sum(S["nons"].values())
-    widths = [168198, 1685759, 633590, 552620, 413959]
-    left, top, rh, gap_h = 1117874, 1766050, 170336, 102641
+def industrial_context_chart(S, cx, cy, diameter):
+    """Show site land uses, with an outer arc splitting the industrial slice."""
+    areas = defaultdict(float)
+    for subzones in slide_groups(S).values():
+        for use, value in subzones.items():
+            areas[use] += value
+    cats = ordered([use for use, value in areas.items() if value > 0], CHART_ORDER)
+    if not cats:
+        return []
+    vals = [areas[use] for use in cats]
+    total = sum(vals)
+    colors = [color_of(use) for use in cats]
+    items = []
+    inner = int(diameter * 0.69)
+    if "Industrial" in cats:
+        i = cats.index("Industrial")
+        types = [key for key, value in S["ind"].items() if value > 0]
+        if types:
+            ring = [sum(vals[:i])] + [S["ind"][key] for key in types] + [sum(vals[i + 1:])]
+            inks = [None] + [color_of(key) for key in types] + [None]
+            items.append(dict(t="chart", kind="doughnut", cats=["_before", *types, "_after"],
+                              vals=ring, colors=inks, cx=cx, cy=cy, d=diameter, hole=69))
+            labels = [None] + [
+                f"{SHORT.get(key, key)}\n{fmt_pct(S['ind'][key] / total)}"
+                if S["ind"][key] / total >= 0.06 else None for key in types
+            ] + [None]
+            items += slice_labels(ring, labels, inks, cx, cy, diameter, "doughnut", 69, size=6)
+    items.append(dict(t="chart", kind="pie", cats=cats, vals=vals, colors=colors,
+                      cx=cx, cy=cy, d=inner, hole=None))
+    labels = [f"{SHORT.get(use, use)}\n{fmt_pct(value / total)}" if value / total >= 0.10 else None
+              for use, value in zip(cats, vals)]
+    items += slice_labels(vals, labels, colors, cx, cy, inner, "pie", size=6)
+    return items
 
-    def nums(v, **kw):
-        return [C_(t, 6, align="r", **kw) for t in (fmt_int(v), fmt_dec(v / 1e4), fmt_pct(v / T))]
 
-    def wide(text, **kw):  # label spanning the first two columns
-        return [C_(text, span=2, **kw), None]
-
-    rows = [dict(h=rh, cells=wide("PROGRAM", size=6, bold=True, fill="000000", align="c") +
-                 [C_(t, 6, True, "000000", align="c") for t in ("Area (sqm)", "Area (Ha)", "%")])]
-    sub_rows = []
-    for k, v in S["sale"].items():
-        rows.append(dict(h=rh, cells=wide(k, size=6, bold=k == "Industrial", fill=color_of(k),
-                                          bline="FFFFFF") + nums(v, bline="BFBFBF")))
-        if k == "Industrial":
-            for t, a in S["ind"].items():
-                hx = color_of(t)
-                sub_rows.append(len(rows))
-                rows.append(dict(h=rh, cells=[C_(fill=hx, bline="FFFFFF"),
-                                              C_(t, 6, False, hx, indent=72000, bline="FFFFFF")] +
-                                 nums(a, color="808080", bline="BFBFBF")))
-    rows.append(dict(h=rh, cells=wide("SALEABLE", size=6, bold=True, fill=SUBTOTAL_GREY, align="r") +
-                     nums(st, bold=True, fill=SUBTOTAL_GREY)))
-    rows.append(dict(h=gap_h, cells=[C_(size=5) for _ in widths]))
-    for k, v in S["nons"].items():
-        rows.append(dict(h=rh, cells=wide(k, size=6, fill=color_of(k), bline="FFFFFF") +
-                         nums(v, bline="BFBFBF")))
-    rows.append(dict(h=rh, cells=wide("NON-SALEABLE", size=6, bold=True, fill=SUBTOTAL_GREY, align="r") +
-                     nums(nt, bold=True, fill=SUBTOTAL_GREY)))
-    rows.append(dict(h=gap_h, cells=[C_(size=5) for _ in widths]))
-    rows.append(dict(h=rh, cells=wide("GRAND TOTAL", size=6, bold=True, fill="000000", align="r") +
-                     nums(T, bold=True, fill="000000")))
-    items = [title_item(title), dict(t="table", left=left, top=top, widths=widths, rows=rows)]
-
-    if sub_rows:  # dashed box around the industrial sub-types
-        y0 = top + sum(r["h"] for r in rows[:sub_rows[0]])
-        h = sum(rows[k]["h"] for k in sub_rows)
-        items.append(dict(t="rect", x=left - 20000, y=y0 - 15000, w=sum(widths) + 40000,
-                          h=h + 30000, color="808080", w_pt=2, dash=True))
-
-    # pie of all land uses + outer arc that explodes the Industrial slice
-    cats, vals = chart_series(S)
-    d_in, d_out = 2_000_000, 3_000_000
-    cx, cy = 6_250_000, 3_750_000
-    hole = d_in / d_out * 100
-    cols = [color_of(c) for c in cats]
-    if S["ind"] and "Industrial" in cats:
-        before = sum(vals[:cats.index("Industrial")])
-        ind_vals = list(S["ind"].values())
-        rv = [before] + ind_vals + [max(0.0, T - before - sum(ind_vals))]
-        rcol = [None] + [color_of(t) for t in S["ind"]] + [None]
-        labels, outside, cum = [None], [], before
-        for t, v in S["ind"].items():
-            share = v / T
-            if share >= 0.04:
-                labels.append(f"{SHORT.get(t, t)}\n{fmt_pct(share)}")
-            else:
-                labels.append(None)
-                outside.append((f"{SHORT.get(t, t)} {fmt_pct(share)}", (cum + v / 2) / T))
-            cum += v
-        labels.append(None)
-        items.append(dict(t="chart", kind="doughnut", cats=["_before"] + list(S["ind"]) + ["_after"],
-                          vals=rv, colors=rcol, cx=cx, cy=cy, d=d_out, hole=hole))
-    items.append(dict(t="chart", kind="pie", cats=cats, vals=vals, colors=cols,
-                      cx=cx, cy=cy, d=d_in, hole=None))
-    items += slice_labels(vals, pie_labels(cats, vals, T, 0.05), cols, cx, cy, d_in, "pie", size=7)
-    if S["ind"] and "Industrial" in cats:
-        items += slice_labels(rv, labels, rcol, cx, cy, d_out, "doughnut", hole, size=8)
-        items += callouts(outside, cx, cy, d_out / 2, size=8)
+def scene_industrial(S, title="Land Use Program & Industrial Breakdown"):
+    items = [title_item(title), program_table(S, detail=True)]
+    cats = [name for name, value in S["ind"].items() if value > 0]
+    cx, cy, diameter = 7150000, 2630000, 2200000
+    items.append(T_(cx - 1750000, 1230000, 3500000, 280000,
+                    "Share of industrial area", 12, True, align="c"))
+    if cats:
+        items.append(dict(t="chart", kind="pie", cats=cats, vals=[S["ind"][c] for c in cats],
+                          colors=[color_of(c) for c in cats], cx=cx, cy=cy, d=diameter,
+                          hole=None, percentage_labels=True))
+    else:
+        items.append(T_(cx - diameter // 2, 1980000, diameter, 280000,
+                        "No industrial area", 10, align="c"))
+    context = industrial_context_chart(S, cx, 5400000, 2460000)
+    if context:
+        items.append(T_(cx - 1750000, 3830000, 3500000, 280000,
+                        "Land use and industrial share of site", 11, True, align="c"))
+        items.extend(context)
     return dict(title=title, items=items)
 
 
@@ -1169,8 +1279,17 @@ def render_slide_pptx(prs, layout, scene):
                                _ALIGN[c["align"]], c["indent"], c["bline"])
         elif k == "chart":
             kind = XL_CHART_TYPE.PIE if it["kind"] == "pie" else XL_CHART_TYPE.DOUGHNUT
-            add_ring_chart(s, kind, it["cats"], it["vals"], it["colors"], it["cx"], it["cy"],
-                           it["d"], it["hole"])
+            frame = add_ring_chart(s, kind, it["cats"], it["vals"], it["colors"], it["cx"],
+                                   it["cy"], it["d"], it["hole"])
+            if it.get("percentage_labels"):
+                plot = frame.chart.plots[0]
+                plot.has_data_labels = True
+                labels = plot.data_labels
+                labels.show_percentage = True
+                labels.show_value = False
+                labels.position = XL_LABEL_POSITION.CENTER
+                labels.number_format = "0.0%"
+                labels.font.size = Pt(8)
         elif k == "line":
             ln = s.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Emu(int(it["x0"])), Emu(int(it["y0"])),
                                         Emu(int(it["x1"])), Emu(int(it["y1"])))
@@ -1215,10 +1334,10 @@ def write_pptx(path, S, template, slides=None):
 def summary_lines(S):
     T = S["total"]
     out = ["Land use                Area (sqm)   Area (Ha)      %"]
-    for grp, d in (("SALEABLE", S["sale"]), ("NON-SALEABLE", S["nons"])):
+    for grp, d in S["groups"].items():
         g = sum(d.values())
-        out.append(f"{grp:<22}{g:>12,.0f}{g / 1e4:>12,.2f}{g / T:>8.1%}")
-        out += [f"  {k:<20}{v:>12,.0f}{v / 1e4:>12,.2f}{v / T:>8.1%}" for k, v in d.items()]
+        out.append(f"{grp:<22}{g:>12,.0f}{g / 1e4:>12,.2f}{(g / T if T else 0):>8.1%}")
+        out += [f"  {k:<20}{v:>12,.0f}{v / 1e4:>12,.2f}{(v / T if T else 0):>8.1%}" for k, v in d.items()]
     out.append(f"{'GRAND TOTAL':<22}{T:>12,.0f}{T / 1e4:>12,.2f}{1:>8.1%}")
     return out
 
@@ -1261,7 +1380,7 @@ def run(fields, rows, xlsx, pptx, site_total=SITE_TOTAL_SQM, template=DEFAULT_TE
             fields = fields + [f]
     S = summarise(rows, site_total)
     log(f"{len(rows)} polygons, {S['shp_total']:,.2f} sqm in data, grand total "
-        f"{S['total']:,.0f} sqm (Road adjusted by {S['road_adj']:+,.2f})")
+        f"{S['total']:,.0f} sqm ({S['adjustment_label']}: {S['road_adj']:+,.2f})")
     issues = []
     for path, label, app, write in (
             (xlsx, "Excel", "Excel", lambda p: write_excel(p, fields, rows, S, site_total, colors, pivots, log)),

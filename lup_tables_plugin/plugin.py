@@ -20,7 +20,7 @@ from qgis.core import QgsApplication, QgsProcessingProvider
 
 MENU = "&Land Use Plan"
 PLUGIN_DIR = os.path.dirname(os.path.abspath(__file__))
-MODULES = ("lup_pipeline", "lup_colors", "lup_widget", "lup_qgis_tool")
+MODULES = ("lup_pipeline", "lup_colors", "lup_report_refresh", "lup_widget", "lup_qgis_tool")
 SEED = ("lup_colours.json", "LUP_template.pptx", "RDTR_Colour Code.xlsx")
 
 

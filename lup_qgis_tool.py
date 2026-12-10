@@ -119,7 +119,7 @@ class LupTablesAlgorithm(QgsProcessingAlgorithm):
     OUT_PPTX = "OUTPUT_PPTX"
     # attribute field parameters: (param name, label, default field, required)
     FIELDS = [
-        ("FLD_TYPE", "Saleable / Non-Saleable field", "Type", True),
+        ("FLD_TYPE", "Primary category field", "Type", True),
         ("FLD_SUBZ", "Land use (SUBZONA) field", "SUBZONA", True),
         ("FLD_AREA", "Area (sqm) field", "Area_sqm", False),
         ("FLD_INDT", "Industrial type field", "IND_TYPE", False),
@@ -127,6 +127,11 @@ class LupTablesAlgorithm(QgsProcessingAlgorithm):
         ("FLD_PARCEL", "Parcel ID field", "Parcel_ID", False),
         ("FLD_POP", "Population field", "Pop_Total", False),
         ("FLD_POPTYPE", "Population type field", "Pop_Type", False),
+        ("FLD_BCR", "BCR (%) field", "BCR (%)", False),
+        ("FLD_FAR", "FAR field", "FAR", False),
+        ("FLD_HEIGHT", "Maximum height field", "Max Height", False),
+        ("FLD_GOSR", "GOSR (%) field", "GOSR (%)", False),
+        ("FLD_GFA", "GFA (sqm) field", "GFA_sqm", False),
     ]
     AREA_OPTIONS = ["Area field (attribute table)", "Recalculate from polygon geometry"]
     STYLE_OPTIONS = ["Indonesian  (1.234.567 / 12,34)", "English  (1,234,567 / 12.34)"]
@@ -153,13 +158,13 @@ class LupTablesAlgorithm(QgsProcessingAlgorithm):
         return self.tr(
             "Builds the Land Use Plan Excel database and PowerPoint table/chart slides "
             "from a land-use polygon layer.\n\n"
-            "Excel: Overall MP (Saleable / Non-Saleable summary, industrial breakdown, "
+            "Excel: Overall MP (all primary categories), industrial breakdown, "
             "population), Phasing, Intensitas (BCR, FAR, GFA per parcel), Source, Checks. "
             "Summary sheets are SUMIFS formulas on the Source sheet.\n\n"
-            "PowerPoint: land-use summary table with pie + Saleable ring, and program "
+            "PowerPoint: land-use summary table with a category ring, and program "
             "table with industrial breakdown chart.\n\n"
-            "Site total: GRAND TOTAL area in sqm; Road absorbs the difference to the data "
-            "total. Use 0 for the plain sum of the layer.\n\n"
+            "Use a site total of 0 for the sum of the layer. A fixed site total adds an "
+            "adjustment when it differs from the data.\n\n"
             "Tick 'Selected features only' to report on a selection. Field names can be "
             "changed under Advanced Parameters.")
 
@@ -226,6 +231,8 @@ class LupTablesAlgorithm(QgsProcessingAlgorithm):
         L.F_TYPE, L.F_SUBZ, L.F_AREA = chosen["FLD_TYPE"], chosen["FLD_SUBZ"], chosen["FLD_AREA"]
         L.F_INDT, L.F_PHASE, L.F_PARCEL = chosen["FLD_INDT"], chosen["FLD_PHASE"], chosen["FLD_PARCEL"]
         L.F_POP, L.F_POPTYPE = chosen["FLD_POP"], chosen["FLD_POPTYPE"]
+        for role in ("BCR", "FAR", "HEIGHT", "GOSR", "GFA"):
+            setattr(L, "F_" + role, chosen["FLD_" + role])
 
         use_geom = self.parameterAsEnum(parameters, self.AREA_SOURCE, context) == 1
         fields = [f.name() for f in source.fields()]

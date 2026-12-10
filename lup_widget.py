@@ -73,6 +73,7 @@ class SlideView(QWidget):
         super().__init__(parent)
         self.scene = None
         self.zoom = 1.0
+        self.bounds = QRectF(0, 0, L.SLIDE_W, L.SLIDE_H)
         self.family = _font_family()
         self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         self.on_ctrl_wheel = None
@@ -81,10 +82,36 @@ class SlideView(QWidget):
         self.scene = scene
         self.update()
 
+    def frame_content(self, mode):
+        bounds = QRectF()
+        if self.scene and mode != "Fit page":
+            for item in self.scene["items"]:
+                kind = item["t"]
+                if item.get("slide_title") or (mode == "Fit table" and kind != "table"):
+                    continue
+                if mode == "Fit chart" and kind == "table":
+                    continue
+                if kind == "table":
+                    box = QRectF(item["left"], item["top"], sum(item["widths"]),
+                                 sum(row["h"] for row in item["rows"]))
+                elif kind == "chart":
+                    d = item["d"]
+                    box = QRectF(item["cx"] - d / 2, item["cy"] - d / 2, d, d)
+                elif kind in ("text", "rect"):
+                    box = QRectF(item["x"], item["y"], item["w"], item["h"])
+                elif kind == "line":
+                    box = QRectF(QPointF(item["x0"], item["y0"]),
+                                 QPointF(item["x1"], item["y1"])).normalized()
+                else:
+                    continue
+                bounds = bounds.united(box)
+        self.bounds = bounds if not bounds.isEmpty() else QRectF(0, 0, L.SLIDE_W, L.SLIDE_H)
+
     def set_zoom(self, z):
-        self.zoom = max(0.1, min(4.0, z))
+        self.zoom = max(0.02, min(12.0, z))
         m = 24
-        self.setFixedSize(int(L.SLIDE_W * self.s()) + 2 * m, int(L.SLIDE_H * self.s()) + 2 * m)
+        self.setFixedSize(int(self.bounds.width() * self.s()) + 2 * m,
+                          int(self.bounds.height() * self.s()) + 2 * m)
         self.update()
 
     def s(self):
@@ -168,6 +195,12 @@ class SlideView(QWidget):
                 p.drawPath(path)
             cum += frac
         p.setBrush(Qt.NoBrush)
+        if c.get("percentage_labels"):
+            labels = [L.fmt_pct(v / tot) for v in c["vals"]]
+            for it in L.slice_labels(c["vals"], labels, c["colors"], c["cx"], c["cy"],
+                                     c["d"], c["kind"], size=8):
+                self.draw_text(p, it["x"], it["y"], it["w"], it["h"], it["text"], it["size"],
+                               it["bold"], it["color"], it["align"], it["anchor"])
 
     def paintEvent(self, _):
         p = QPainter(self)
@@ -175,15 +208,15 @@ class SlideView(QWidget):
         p.setRenderHint(QPainter.TextAntialiasing)
         m = 24
         s = self.s()
-        page = QRectF(m, m, L.SLIDE_W * s, L.SLIDE_H * s)
+        page = QRectF(m, m, self.bounds.width() * s, self.bounds.height() * s)
         p.fillRect(page.translated(4, 4), QColor(0, 0, 0, 40))
         p.fillRect(page, Qt.white)
         if not self.scene:
             p.setPen(QColor("#888"))
             p.drawText(page, Qt.AlignCenter, "No data - choose a land use layer")
             return
-        p.translate(m, m)
-        p.setClipRect(QRectF(0, 0, L.SLIDE_W * s, L.SLIDE_H * s))
+        p.setClipRect(page)
+        p.translate(m - self.bounds.x() * s, m - self.bounds.y() * s)
         for it in self.scene["items"]:
             k = it["t"]
             if k == "text":
@@ -221,8 +254,9 @@ class SlidePane(QWidget):
         self.zoom_box = QComboBox()
         self.zoom_box.setEditable(True)  # type any %, e.g. 130%
         self.zoom_box.setMinimumContentsLength(8)
-        self.zoom_box.addItems(["Fit", "Fit width", "50%", "75%", "100%", "125%", "150%", "200%"])
-        self.zoom_box.setCurrentText("Fit")
+        self.zoom_box.addItems(["Fit content", "Fit table", "Fit chart", "Fit page", "Fit width", "50%", "75%", "100%", "125%", "150%", "200%"])
+        self.zoom_box.setCurrentText("Fit content")
+        self.frame_mode = "Fit content"
         self.zoom_box.currentTextChanged.connect(self.apply_zoom)
         bar = QHBoxLayout()
         bar.setContentsMargins(4, 4, 4, 0)
@@ -248,17 +282,22 @@ class SlidePane(QWidget):
                 QTimer.singleShot(0, lambda: self.apply_zoom(self.zoom_box.currentText()))
         return False
 
+    def set_scene(self, scene):
+        self.view.set_scene(scene)
+        self.view.frame_content(self.frame_mode)
+        self.apply_zoom(self.zoom_box.currentText())
+
     def fit_zoom(self, width_only):
         vp = self.area.viewport().size()
-        zw = (vp.width() - 52) / (L.SLIDE_W * SlideView.BASE)
-        zh = (vp.height() - 52) / (L.SLIDE_H * SlideView.BASE)
+        zw = (vp.width() - 52) / (self.view.bounds.width() * SlideView.BASE)
+        zh = (vp.height() - 52) / (self.view.bounds.height() * SlideView.BASE)
         return zw if width_only else min(zw, zh)
 
     def apply_zoom(self, txt):
-        if txt == "Fit":
-            self.view.set_zoom(self.fit_zoom(False))
-        elif txt == "Fit width":
-            self.view.set_zoom(self.fit_zoom(True))
+        if txt in ("Fit content", "Fit table", "Fit chart", "Fit page", "Fit width"):
+            self.frame_mode = txt
+            self.view.frame_content(txt)
+            self.view.set_zoom(self.fit_zoom(txt == "Fit width"))
         else:
             try:
                 z = float(txt.strip().rstrip("%").replace(",", ".")) / 100
@@ -318,14 +357,19 @@ def fill_table(t, headers, rows):
 # main window
 # --------------------------------------------------------------------------
 class LupWindow(QMainWindow):
-    FIELD_KEYS = [("F_TYPE", "Saleable / Non-Saleable", "Type", False),
+    FIELD_KEYS = [("F_TYPE", "Primary category", "Type", False),
                   ("F_SUBZ", "Land use (SUBZONA)", "SUBZONA", False),
                   ("F_AREA", "Area (sqm)", "Area_sqm", True),
                   ("F_INDT", "Industrial type", "IND_TYPE", True),
                   ("F_PHASE", "Phase", "Phase", True),
                   ("F_PARCEL", "Parcel ID", "Parcel_ID", True),
                   ("F_POP", "Population", "Pop_Total", True),
-                  ("F_POPTYPE", "Population type", "Pop_Type", True)]
+                  ("F_POPTYPE", "Population type", "Pop_Type", True),
+                  ("F_BCR", "BCR (%)", "BCR (%)", True),
+                  ("F_FAR", "FAR", "FAR", True),
+                  ("F_HEIGHT", "Maximum height", "Max Height", True),
+                  ("F_GOSR", "GOSR (%)", "GOSR (%)", True),
+                  ("F_GFA", "GFA in sqm (blank = FAR × area)", "GFA_sqm", True)]
 
     def __init__(self, iface=None, parent=None, lib_dir=HERE):
         super().__init__(parent)
@@ -391,7 +435,7 @@ class LupWindow(QMainWindow):
         self.site_total.setSingleStep(1000)
         self.site_total.setGroupSeparatorShown(True)
         self.site_total.setValue(5_000_000)
-        self.site_total.setToolTip("GRAND TOTAL in sqm. Road absorbs the difference to the data.\n0 = sum of the layer.")
+        self.site_total.setToolTip("Enter 0 to use the sum of the layer. The report shows any difference from a fixed site total.")
         self.site_total.valueChanged.connect(self.schedule)
         f.addRow("Site total (sqm)", self.site_total)
         self.area_src = QComboBox()
@@ -505,6 +549,11 @@ class LupWindow(QMainWindow):
         self.gen_btn.setStyleSheet("font-weight:bold")
         self.gen_btn.clicked.connect(self.generate)
         side.addWidget(self.gen_btn)
+        update_btn = QPushButton("Refresh existing Excel / PowerPoint files…")
+        update_btn.setToolTip("Choose existing reports for the checked output formats. "
+                              "Rebuild them from the layer selected above, including its current edits.")
+        update_btn.clicked.connect(self.update_reports)
+        side.addWidget(update_btn)
         row = QHBoxLayout()
         self.open_x = QPushButton("Open Excel")
         self.open_p = QPushButton("Open PPT")
@@ -880,7 +929,10 @@ class LupWindow(QMainWindow):
 
     def apply_fields(self):
         for key, (cb, default) in self.field_cbs.items():
-            setattr(L, key, cb.currentField() or default)
+            field = cb.currentField()
+            if key not in ("F_BCR", "F_FAR", "F_HEIGHT", "F_GOSR", "F_GFA"):
+                field = field or default
+            setattr(L, key, field)
 
     def read_layer(self):
         lyr = self.layer_cb.currentLayer()
@@ -917,7 +969,7 @@ class LupWindow(QMainWindow):
             if not res or not res[1]:
                 self.data = None
                 for p in self.slide_panes:
-                    p.view.set_scene(None)
+                    p.set_scene(None)
                 self.count_lbl.setText("No features" if res else "")
                 self.statusBar().showMessage("No data")
                 return
@@ -934,14 +986,15 @@ class LupWindow(QMainWindow):
             S = L.summarise(rows, self.effective_site_total() or None)
             self.data = (fields, rows, S)
             for pane, scene in zip(self.slide_panes, L.build_slides(S)):
-                pane.view.set_scene(scene)
+                pane.set_scene(scene)
             self.fill_tables(rows, S)
             sel = " (selection)" if self.sel_only.isChecked() else ""
             self.count_lbl.setText(f"{len(rows)} polygons{sel}")
             self.statusBar().showMessage(
                 f"{len(rows)} polygons · data {S['shp_total']:,.0f} sqm · grand total {S['total']:,.0f} sqm"
-                f" · Road adjusted {S['road_adj']:+,.2f}")
+                f" · {S['adjustment_label']} {S['road_adj']:+,.2f}")
         except Exception as e:  # keep the window alive on bad input
+            self.data = None
             self.statusBar().showMessage("Error: " + str(e))
             self.say("Error: " + str(e))
 
@@ -953,14 +1006,15 @@ class LupWindow(QMainWindow):
             return ([lab, fi(v), fd(v / 1e4), fp(v / T)], st)
 
         mp = []
-        for hdr, d, hx in (("SALEABLE", S["sale"], L.SALEABLE_HDR), ("NON-SALEABLE", S["nons"], L.NON_SALEABLE_HDR)):
+        for hdr, d in S["groups"].items():
+            hx = L.GROUP_COLORS.get(hdr) or L.color_of(hdr)
             mp.append(line(hdr, sum(d.values()), rowfill=hx, bold=True))
             mp += [line(k, v, fill=L.color_of(k)) for k, v in d.items()]
             mp.append(([""] * 4, {}))
         mp.append(line("GRAND TOTAL", S["total"], rowfill="000000", bold=True))
         mp.append(([""] * 4, {}))
         mp.append((["Total in data", fi(S["shp_total"]), "", ""], {}))
-        mp.append((["Adjustment added to Road", fd(S["road_adj"]), "", ""], {}))
+        mp.append(([S["adjustment_label"], fd(S["road_adj"]), "", ""], {}))
         fill_table(self.tables["Overall MP"], ["Land use", "Area (sqm)", "Area (Ha)", "%"], mp)
 
         it = sum(S["ind"].values()) or 1.0
@@ -976,7 +1030,7 @@ class LupWindow(QMainWindow):
         ph = []
         for p, subs in L.phasing_data(rows, S).items():
             tot = sum(subs.values())
-            ph.append(([p.upper(), "", fi(tot), fd(tot / 1e4), fp(tot / T)], {"rowfill": L.SUBTOTAL_GREY, "bold": True}))
+            ph.append(([str(p).upper(), "", fi(tot), fd(tot / 1e4), fp(tot / T)], {"rowfill": L.SUBTOTAL_GREY, "bold": True}))
             ph += [(["", k, fi(v), fd(v / 1e4), fp(v / T)], {}) for k, v in subs.items()]
             g, r = subs.get("Green", 0.0), subs.get(L.ROAD, 0.0)
             ph.append((["", "→ Green / Parcel / Road", "", "", f"{fp(g / T)} / {fp((tot - g - r) / T)} / {fp(r / T)}"], {}))
@@ -995,8 +1049,8 @@ class LupWindow(QMainWindow):
 
         ins = []
         for r in L.intensity_rows(rows):
-            ins.append(([r["Type"], r["SUBZONA"], r["Parcel_ID"], r["Phase"] or "", r["BCR"] or "", r["FAR"] or "",
-                         r["MaxH"] or "", r["GOSR"] or "", n(r["Area"]), n(r["Area"] / 1e4, 4), n(r["GFA"]),
+            ins.append(([r["Type"], r["SUBZONA"], r["Parcel_ID"], r["Phase"], r["BCR"], r["FAR"],
+                         r["MaxH"], r["GOSR"], n(r["Area"]), n(r["Area"] / 1e4, 4), n(r["GFA"]),
                          n(r["Footprint"]), n(r["Pop"])], {}))
         fill_table(self.tables["Intensitas"], ["Type", "SUBZONA", "Parcel_ID", "Phase", "BCR (%)", "FAR", "Max Height",
                                                "GOSR (%)", "Area (sqm)", "Area (Ha)", "GFA (sqm)", "Max Footprint", "Pop"], ins)
@@ -1032,11 +1086,6 @@ class LupWindow(QMainWindow):
             self.statusBar().showMessage("Nothing to open yet - generate the files first")
 
     def generate(self):
-        self.refresh()
-        if not self.data:
-            QMessageBox.warning(self, APP_NAME, "No data to export - choose a land use layer.")
-            return
-        fields, rows, S = self.data
         lyr = self.layer_cb.currentLayer()
         base = self.base_name.text().strip() or (lyr.name() if lyr else "LUP")
         if self.sel_only.isChecked() and not self.base_name.text().strip():
@@ -1047,24 +1096,80 @@ class LupWindow(QMainWindow):
         if not (xlsx or pptx):
             QMessageBox.warning(self, APP_NAME, "Tick at least one output (Excel or PowerPoint).")
             return
+        self.write_reports(xlsx, pptx)
+
+    def update_reports(self):
+        """Select legacy or recent reports and regenerate them from the current layer."""
+        lyr = self.layer_cb.currentLayer()
+        if lyr is None:
+            QMessageBox.warning(self, APP_NAME, "Choose a source layer in section 1 first.")
+            return
+        if not (self.want_xlsx.isChecked() or self.want_pptx.isChecked()):
+            QMessageBox.warning(self, APP_NAME, "Tick at least one output (Excel or PowerPoint).")
+            return
+        paths = []
+        for i, (enabled, name, suffix) in enumerate((
+                (self.want_xlsx.isChecked(), "Excel", "xlsx"),
+                (self.want_pptx.isChecked(), "PowerPoint", "pptx"))):
+            if not enabled:
+                paths.append(None)
+                continue
+            start = self.last_outputs[i] or self.settings.value("last_report_" + suffix, "")
+            path, _ = QFileDialog.getOpenFileName(
+                self, f"Choose an existing {name} report to refresh",
+                start or self.out_dir.text(), f"{name} (*.{suffix})")
+            if not path:
+                return
+            paths.append(path)
+        scope = "selected features only" if self.sel_only.isChecked() else "all features"
+        details = "\n".join(p for p in paths if p)
+        reply = QMessageBox.question(
+            self, "Replace existing reports?",
+            f"Rebuild these files from layer '{lyr.name()}' ({scope})?\n\n{details}\n\n"
+            "This replaces each entire file. Manual changes, extra sheets and extra slides "
+            "will be lost. Current field mappings, colours and report settings will be used.",
+            QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if reply == QMessageBox.Yes:
+            self.write_reports(*paths, replace=True)
+
+    def write_reports(self, xlsx, pptx, replace=False):
+        # Discard a previous successful preview if the current layer fails validation.
+        self.data = None
+        self.refresh()
+        if not self.data:
+            QMessageBox.warning(self, APP_NAME, "Cannot export the current layer. Check the preview and log.")
+            return
+        fields, rows, _ = self.data
+
+        def write(excel_path, slide_path):
+            L.run(fields, rows, excel_path, slide_path, self.effective_site_total(), self.template.text() or None,
+                  ["id", "en"][self.style.currentIndex()], log=self.say, colors=self.colors,
+                  pivots=self.want_pivots.isChecked())
+
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             self.say("-" * 60)
-            L.run(fields, rows, xlsx, pptx, self.effective_site_total(), self.template.text() or None,
-                  ["id", "en"][self.style.currentIndex()], log=self.say, colors=self.colors,
-                  pivots=self.want_pivots.isChecked())
+            if replace:
+                from lup_report_refresh import replace_reports
+                replace_reports(xlsx, pptx, write)
+            else:
+                write(xlsx, pptx)
             self.last_outputs = (xlsx, pptx)
-            self.statusBar().showMessage("Saved to " + out)
-            self.say("Done.")
+            for suffix, path in (("xlsx", xlsx), ("pptx", pptx)):
+                if path:
+                    self.settings.setValue("last_report_" + suffix, path)
+                    self.say("Saved " + path)
+            self.statusBar().showMessage("Reports refreshed." if replace else "Reports saved.")
         except Exception as e:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.critical(self, APP_NAME, str(e))
             self.say("Error: " + str(e))
+            QMessageBox.critical(self, APP_NAME, str(e))
             return
-        QApplication.restoreOverrideCursor()
+        finally:
+            QApplication.restoreOverrideCursor()
         if self.open_after.isChecked():
             for p in (xlsx, pptx):
-                self.open_path(p)
+                if p:
+                    self.open_path(p)
 
 
 def main():

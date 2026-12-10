@@ -3,14 +3,14 @@
 Turns the land-use polygon layer into:
 
 - **`*_LUP_Database.xlsx`**: the Excel database (sheets below).
-- **`*_LUP_Tables.pptx`**: land-use summary slide and program/industrial-breakdown slide, on the theme of `LUP_template.pptx`.
+- **`*_LUP_Tables.pptx`**: land-use summary and industrial breakdown on the supplied template. Slide 2 shows each subtype’s share of industrial area in a small pie. Below it, the land-use pie shows the whole site, with a doughnut arc splitting its industrial slice by subtype.
 
 ## Excel database
 
 | Sheet | Contents |
 |---|---|
-| **Overall MP** | Pivot: Type › SUBZONA, with area (sqm, Ha) and % of total. Next to it is a site-total check showing the Road adjustment used on the slides. |
-| **Industrial** | Pivot filtered to SUBZONA = Industrial: area by IND_TYPE |
+| **Overall MP** | Area and share by primary category and land use. Every distinct value in the chosen primary field gets a group. |
+| **Industrial** | Area by industrial subtype. The industrial pie shows each subtype's share of total industrial area. |
 | **Phasing** | Pivot: Phase › SUBZONA |
 | **Intensitas** | Pivot: Type › SUBZONA › Parcel_ID, with BCR, FAR, height, GOSR, area, GFA, population |
 | **Population** | Pivot: Pop_Type › population |
@@ -43,11 +43,13 @@ There are three ways to run it. All use the same calculations in `lup_pipeline.p
 ## A. Export Land Use window (preview + export)
 
 A resizable window with the settings on the left and a live preview on the right:
-- **Slide 1 / Slide 2 tabs:** the slides drawn from the same layout data as the `.pptx`, so what you see is what gets exported. Zoom with **Fit**, **Fit width**, any % (type e.g. `130%`), the − / + buttons, or **Ctrl + mouse wheel**. The view scrolls when zoomed in.
+- **Slide previews** open at **Fit content**. Choose **Fit table** or **Fit chart** for a closer view, or **Fit page** to see the layout.
 - **Overall MP, Industrial, Population, Phasing, Intensitas, Checks tabs:** the Excel sheets' values. The Checks tab shows ⚠ and a count when there are data problems.
 - **Panels:** drag the dividers to resize the settings, preview and log panes. The settings panel scrolls when the window is small. Window size, divider positions and settings are remembered.
 - **Live preview:** follows the layer's selection and edits. "Selected features only" reports on the selection with its own area as the total.
 - **Shortcuts:** **F5** refreshes the preview, **Ctrl+S** generates the files.
+
+To update a previous export, select the current or replacement layer and check its field mappings. Tick Excel, PowerPoint or both. Choose **Refresh existing Excel / PowerPoint files**, pick the existing reports and confirm. Refresh regenerates each selected file, including its charts. Save a copy first if you need to keep hand-edited sheets or slides.
 
 **In QGIS:** run `Install_QGIS_Tool.bat`, restart QGIS, then tick **Export Land Use** once under Plugins → Manage and Install Plugins → Installed. Open it from the toolbar button or Plugins → Land Use Plan. It starts on the active layer and can use any polygon layer in the project.
 
@@ -64,7 +66,7 @@ A resizable window with the settings on the left and a live preview on the right
 | Option | Notes |
 |---|---|
 | Land use layer | Any polygon layer (shapefile, GeoPackage, PostGIS…). Tick **Selected features only** to report on a selection. |
-| Site total area | GRAND TOTAL in sqm (default 5,000,000). Road absorbs the difference from the data total. `0` = plain sum of the layer. |
+| Site total area | Set to 0 to use the layer total. A fixed total assigns the difference to Road when its group is clear, or shows a separate site adjustment. |
 | Take parcel area from | The `Area_sqm` field, or recalculate from the polygon geometry (use this after editing shapes). |
 | Number format | Indonesian (1.234.567 / 12,34) or English. |
 | PowerPoint template | Defaults to `LUP_template.pptx`. |
@@ -107,8 +109,10 @@ py lup_pipeline.py --no-pivots
 
 ## Required fields
 
-- **Required:** `Type` (Saleable / Non-Saleable), `SUBZONA`, `Area_sqm`. `Area_sqm` is not needed if areas are recalculated from geometry.
+- **Required:** a primary category, land-use class, and area source. Their default field names are `Type`, `SUBZONA`, and `Area_sqm`. Geometry can supply the area. Saleable and Non-Saleable are two possible category values.
 - **Optional:** `IND_TYPE`, `Phase`, `Parcel_ID`, `Pop_Total`, `Pop_Type`, `BCR (%)`, `FAR`, `Max Height`, `GOSR (%)`
+
+In **Field names**, select the parcel ID and the BCR, FAR, maximum height, GOSR and GFA attributes used by your layer. BCR and GOSR use percentages. In the parcel preview and formula workbook, a missing GFA value falls back to FAR multiplied by area.
 
 Row order, chart labels and the project palette are set at the top of `lup_pipeline.py` (`SALEABLE_ORDER`, `NON_SALEABLE_ORDER`, `SHORT`, `COLORS`). Default English → RDTR aliases are in `lup_colors.py` (`DEFAULT_ALIASES`).
 
