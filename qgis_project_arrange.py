@@ -209,6 +209,94 @@ boundary_id = None    # id of the layer chosen as project boundary in this run
 COMPILED_THEMES = [re.compile(pattern) for _, _, pattern, _ in THEMES]
 KEEP_OWN_STYLE_RE = re.compile(KEEP_OWN_STYLE)
 SETUP_GROUPS = [name for name in ROOT_GROUPS if name != SEPARATOR]
+R1_FOLDERS = None  # supplied by the plugin window, imported on demand in the console
+
+
+def is_r1(project):
+    return bool(project.readEntry("UrbanDesignSetup", "r1Root", "")[0])
+
+
+def r1_folders():
+    if R1_FOLDERS is not None:
+        return R1_FOLDERS
+    try:
+        from automation_pack import project_folders
+    except ImportError:
+        from qgis_automation_pack import project_folders
+    return project_folders
+
+
+def plan_r1(root, folders):
+    """Keep intentional group placement, including subgroups and same-name layers."""
+    group_names = set(folders.GROUPS) - {SEPARATOR}
+    moves = []
+    emptied = []
+    first = {}
+    for child in root.children():
+        if QgsLayerTree.isGroup(child) and child.name() in group_names:
+            first.setdefault(child.name(), child)
+
+    def visit(parent, current=None, merge=False):
+        for child in parent.children():
+            if QgsLayerTree.isGroup(child):
+                # Keep the user's subgroup intact while reconciling tagged layers inside it.
+                visit(child, current)
+                if merge:
+                    moves.append((child, current))
+                continue
+            layer = child.layer()
+            target = layer.customProperty("UrbanDesignSetup/r1Group", "") if layer else ""
+            if boundary_id and child.layerId() == boundary_id:
+                target = "AOI"
+            elif target not in group_names:
+                target = current
+                if parent is root and isinstance(layer, QgsRasterLayer) and layer.providerType() == "wms":
+                    target = "Basemaps"
+            if target and (target != current or merge):
+                moves.append((child, target))
+
+    for child in root.children():
+        if QgsLayerTree.isGroup(child):
+            current = child.name() if child.name() in group_names else None
+            duplicate = bool(current and first[current] is not child)
+            visit(child, current, merge=duplicate)
+            if duplicate:
+                emptied.append(child)
+    # Root layers have no enclosing group to preserve.
+    for node in root.children():
+        if QgsLayerTree.isLayer(node):
+            layer = node.layer()
+            target = layer.customProperty("UrbanDesignSetup/r1Group", "") if layer else ""
+            if boundary_id and node.layerId() == boundary_id:
+                target = "AOI"
+            elif target not in group_names and isinstance(layer, QgsRasterLayer) and layer.providerType() == "wms":
+                target = "Basemaps"
+            if target in group_names:
+                moves.append((node, target))
+    return moves, emptied
+
+
+def arrange_r1_root(root, groups):
+    """Reconcile the shared schema, retaining custom groups, layers and dividers."""
+    dividers = [node for node in root.children()
+                if QgsLayerTree.isGroup(node) and is_separator(node.name()) and not node.children()]
+    desired = []
+    for name in groups:
+        if name != SEPARATOR:
+            desired.append(root_group(root, name))
+        elif dividers:
+            desired.append(dividers.pop(0))
+        else:
+            divider = root.addGroup(SEPARATOR)
+            divider.setItemVisibilityChecked(False)
+            desired.append(divider)
+    for node in dividers:
+        root.removeChildNode(node)
+    # Loose content and custom groups retain their relative order above basemaps.
+    extra = [node for node in root.children() if node not in desired]
+    index = groups.index("Basemaps")
+    desired[index:index] = extra
+    reorder(root, desired)
 
 
 def normalise(name):
@@ -261,6 +349,8 @@ def layer_destination(node, current=None):
 def plan(root):
     """[(node, destination)] for everything that should move, and the groups
     that will be emptied (to remove afterwards, deepest last)."""
+    if is_r1(QgsProject.instance()):
+        return plan_r1(root, r1_folders())
     moves, emptied = [], []
     kept = set()
 
@@ -382,6 +472,9 @@ def sort_group(group):
 
 def arrange_root(root):
     """Order the root: setup groups with dividers, Unsorted, then basemaps."""
+    if is_r1(QgsProject.instance()):
+        arrange_r1_root(root, list(r1_folders().GROUPS))
+        return
     for child in list(root.children()):
         if QgsLayerTree.isGroup(child) and is_separator(child.name()) and not child.children():
             root.removeChildNode(child)
