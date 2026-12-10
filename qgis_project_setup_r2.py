@@ -105,6 +105,8 @@ GOLDEN_MANTISSAS = (1.0, 2.0, 2.5, 4.0, 5.0, 8.0)
 AOI_BBOX = None
 OSM_MAX_AREA_DEG2 = 1.0       # refuse larger areas, Overpass would time out
 OSM_FOLDER = "data"           # relative to the saved project file
+ROADS_GROUP = "Connectivity"
+BASEMAP_GROUP_NAME = None
 OSM_HIGHWAY_TYPES = ("trunk|primary|secondary|tertiary|unclassified|"
                      "residential|living_street|service|track")
 OVERPASS_URLS = [             # tried in order, public servers are often busy
@@ -505,6 +507,9 @@ def add_datasets(root, report):
 
 
 def add_basemaps(root, cursor, report):
+    if BASEMAP_GROUP_NAME:
+        root = find_groups(root, BASEMAP_GROUP_NAME)[0]
+        cursor = 0
     for name, url, zmax in BASEMAPS:
         existing = find_layer_index(root, name)
         if existing is not None:
@@ -569,7 +574,7 @@ def download_osm_roads(bbox, path):
 
 
 def add_local_roads(root, report):
-    group = find_groups(root, "Connectivity")[0]
+    group = find_groups(root, ROADS_GROUP)[0]
     existing = find_layer_index(group, LOCAL_ROADS_NAME)
     if existing is not None:
         report["kept"].append(LOCAL_ROADS_NAME)
@@ -624,7 +629,8 @@ def print_report(report, report_to="the Python Console"):
         iface.messageBar().pushInfo("Project setup", text)
 
 
-def main(boundary_path=None, local_roads=True, report_to="the Python Console"):
+def main(boundary_path=None, local_roads=True, report_to="the Python Console",
+         boundary_layer=None, project_crs=None):
     """Run the setup. The defaults are the console behaviour; the Urban Design
     Setup plugin window passes its own choices (and trims VECTOR_LAYERS,
     RISK_LAYERS and BASEMAPS to the datasets ticked there).
@@ -636,12 +642,12 @@ def main(boundary_path=None, local_roads=True, report_to="the Python Console"):
     blank_project = not project.mapLayers()
     report = {"added": [], "kept": [], "styled": [], "skipped": [], "failed": []}
 
-    if blank_project:
+    if blank_project and not project_crs:
         project.setCrs(QgsCoordinateReferenceSystem(BLANK_PROJECT_CRS))
 
     canvas = iface.mapCanvas() if iface is not None else None
     cursor = build_groups(root)
-    boundary = add_boundary(root, report, boundary_path)
+    boundary = boundary_layer or add_boundary(root, report, boundary_path)
     if boundary is not None:
         add_boundary_bookmark(boundary)
 
@@ -661,8 +667,10 @@ def main(boundary_path=None, local_roads=True, report_to="the Python Console"):
         # project. Let that finish now, otherwise it overrides what follows.
         QgsApplication.processEvents()
 
-    boundaries = project.mapLayersByName(BOUNDARY_NAME)
-    if boundaries:
+    boundaries = [boundary_layer] if boundary_layer else project.mapLayersByName(BOUNDARY_NAME)
+    if project_crs:
+        project.setCrs(project_crs)
+    elif boundaries:
         project.setCrs(boundaries[0].crs())
         print("Project CRS set to %s" % project.crs().authid())
     elif blank_project:

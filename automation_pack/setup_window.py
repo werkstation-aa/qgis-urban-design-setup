@@ -3,6 +3,7 @@ a script). The right-hand tree is both the preview of the layer tree and the
 choice of datasets to add."""
 
 import os
+from pathlib import Path
 
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtGui import QBrush, QColor
@@ -12,12 +13,30 @@ from qgis.PyQt.QtWidgets import (QButtonGroup, QCheckBox, QFileDialog, QFormLayo
                                  QVBoxLayout)
 from qgis.core import QgsProject
 
+from . import project_folders as folders
+from . import terrain
+from .setup_workspace import TerrainPanel, WorkspacePanel
 from .tool_window import ToolWindow, load_script
 
 MODULE = "qgis_project_setup"
 BASEMAP_GROUP = "Basemaps (loose layers at the bottom)"
 REPORT_TO = "the log in the Project Setup window"
 GREEN, GREY, AMBER = "#2E7D32", "#888888", "#B26A00"
+# Where the setup datasets sit in the R1 layer tree (the console script's own groups differ)
+R1_GROUP = {"Nodes": "POI", "Boundaries": "AOI", "Connectivity": "Network", "Landcover": "Natural · Areas",
+            "Waterbody": "Natural · Watercourses", "Disaster Risk": "Disaster"}
+TERRAIN_GROUP = {True: "Terrain · Surface", False: "Topography"}
+
+
+def use_r1_tree(m):
+    """Point the setup script at the R1 layer groups (project_folders.GROUPS)."""
+    m.SEPARATOR = folders.DIVIDER
+    m.ROOT_GROUPS = list(folders.GROUPS)
+    m.BOUNDARY_GROUP = R1_GROUP["Boundaries"]
+    m.ROADS_GROUP = R1_GROUP["Connectivity"]
+    m.RISK_GROUP = R1_GROUP["Disaster Risk"]
+    m.BASEMAP_GROUP_NAME = "Basemaps"
+    m.VECTOR_LAYERS = [(R1_GROUP.get(g, g), *rest) for g, *rest in m.VECTOR_LAYERS]
 
 
 class SetupWindow(ToolWindow):
@@ -93,7 +112,14 @@ class SetupWindow(ToolWindow):
         info.setStyleSheet("color:#444")
         lay.addWidget(info)
         self.side.addWidget(g)
+
+        self.workspace = WorkspacePanel(self)
+        self.terrain = TerrainPanel(self.workspace)
+        g = QGroupBox("4. Terrain (optional)")
+        QVBoxLayout(g).addWidget(self.terrain)
+        self.side.addWidget(g)
         self.finish_side()
+        self.workspace.mode.currentIndexChanged.connect(self.mode_changed)
 
         self.tree = QTreeWidget()
         self.tree.setHeaderLabels(["Layer tree", "Status", "Source"])
@@ -101,7 +127,22 @@ class SetupWindow(ToolWindow):
         self.tree.setColumnWidth(1, 190)
         self.tree.itemChanged.connect(self.on_item_changed)
         self.tabs.addTab(self.tree, "Layer tree")
+        self.tabs.addTab(self.workspace, "Project folders")
+        self.mode_changed()
+
+    @property
+    def r1(self):
+        return self.workspace.mode.currentIndex() < 2
+
+    def mode_changed(self, *_):
+        """Reload the script with the layer groups of the chosen setup mode."""
+        self.mod = load_script(self.script_path, MODULE)
+        if self.r1:
+            use_r1_tree(self.mod)
+        self.workspace.project_name.setEnabled(self.workspace.mode.currentIndex() == 0 and not QgsProject.instance().fileName())
         self.build_tree()
+        self.restore_ticks()
+        self.safe_refresh()
 
     def build_tree(self):
         m = self.mod
@@ -114,7 +155,7 @@ class SetupWindow(ToolWindow):
             datasets.setdefault(group, []).append((name, url))
         for name, slug in m.RISK_LAYERS:
             datasets.setdefault(m.RISK_GROUP, []).append((name, f"InaRISK {slug}"))
-        datasets.setdefault("Connectivity", []).append((m.LOCAL_ROADS_NAME, "OpenStreetMap (Overpass)"))
+        datasets.setdefault(m.ROADS_GROUP, []).append((m.LOCAL_ROADS_NAME, "OpenStreetMap (Overpass)"))
         for name in m.ROOT_GROUPS:
             if name == m.SEPARATOR:
                 sep = QTreeWidgetItem(self.tree, ["────────────", "", ""])
@@ -158,14 +199,17 @@ class SetupWindow(ToolWindow):
         self.b_path.blockSignals(True)
         self.b_path.setText(st.value("boundary_path", "") or "")
         self.b_path.blockSignals(False)
-        unticked = set(st.value("unticked", []) or [])
+        self.restore_ticks()
+        has = self.has_boundary()
+        (self.b_keep if has else (self.b_file if self.b_path.text() else self.b_none)).setChecked(True)
+
+    def restore_ticks(self):
+        unticked = set(self.settings.value("unticked", []) or [])
         self.tree.blockSignals(True)
         for name, it in self.items.items():
             if it.flags() & Qt.ItemIsUserCheckable:
                 it.setCheckState(0, Qt.Unchecked if name in unticked else Qt.Checked)
         self.tree.blockSignals(False)
-        has = self.has_boundary()
-        (self.b_keep if has else (self.b_file if self.b_path.text() else self.b_none)).setChecked(True)
 
     def save_settings(self):
         st = self.settings
@@ -280,7 +324,7 @@ class SetupWindow(ToolWindow):
             a, k = self.status_for(None, name)
             add, keep = add + a, keep + k
         it = self.items[m.LOCAL_ROADS_NAME]
-        if self.exists("Connectivity", m.LOCAL_ROADS_NAME):
+        if self.exists(m.ROADS_GROUP, m.LOCAL_ROADS_NAME):
             self.set_status(it, "in project (kept)", GREY)
             keep += 1
         elif not self.ticked(m.LOCAL_ROADS_NAME):
@@ -310,6 +354,16 @@ class SetupWindow(ToolWindow):
             return
         m = load_script(self.script_path, MODULE)  # fresh copy: config edits below stay local
         project = QgsProject.instance()
+        r1 = self.r1
+        try:
+            rows = self.workspace.choices() if r1 else []
+            root = self.workspace.root_path() if r1 else None
+            project_file = self.workspace.project_file(root) if r1 else None
+        except ValueError as error:
+            QMessageBox.warning(self, "Project Setup", str(error))
+            return
+        if r1:
+            use_r1_tree(m)
         boundary_path = ""
         if self.b_file.isChecked():
             boundary_path = self.b_path.text().strip()
@@ -329,6 +383,36 @@ class SetupWindow(ToolWindow):
         m.RISK_LAYERS = [v for v in m.RISK_LAYERS if self.ticked(v[0])]
         m.BASEMAPS = [v for v in m.BASEMAPS if self.ticked(v[0])]
         self.save_settings()
-        self.run_logged("Project Setup", m.main, boundary_path=boundary_path,
-                        local_roads=self.ticked(m.LOCAL_ROADS_NAME), report_to=REPORT_TO)
+        self.run_logged("Project Setup", self.job, m, root, project_file, rows, boundary_path)
         self.safe_refresh()
+
+    def job(self, m, root, project_file, rows, boundary_path):
+        """Folders first (so the project can be saved inside them), then the layer
+        tree, then the datasets found on disk, then the terrain."""
+        project = QgsProject.instance()
+        r1 = root is not None
+        if r1:
+            folders.prepare(root, create=self.workspace.mode.currentIndex() == 0)
+            print("R1 project folders ready in %s" % root)
+            project.writeEntry("UrbanDesignSetup", "r1Root", str(root))
+            project.writeEntry("UrbanDesignSetup", "sharedDirectory", self.workspace.shared.text().strip())
+            if project_file:
+                if not project.write(project_file):
+                    raise ValueError("Could not save the project as " + project_file)
+                print("Project saved as %s" % project_file)
+        m.main(boundary_path=boundary_path, local_roads=self.ticked(m.LOCAL_ROADS_NAME), report_to=REPORT_TO)
+        if r1 and rows:
+            print("Datasets from disk: %(added)d added, %(moved)d moved, %(reused)d already in the project"
+                  % folders.sync(project, rows))
+        if self.terrain.enabled.isChecked():
+            found = project.mapLayersByName(m.BOUNDARY_NAME)
+            layer, crs, source, scale, frame = self.terrain.inputs(found[0] if found else None)
+            if r1:
+                out_dir = root / "02 Datasets" / "07 Terrain"
+            elif project.fileName():
+                out_dir = Path(project.homePath()) / "terrain"
+            else:
+                raise ValueError("Save the project first so the terrain files have a home.")
+            styles = os.path.join(os.path.dirname(self.script_path), "styles")
+            print(terrain.build(project, out_dir, layer, crs, source, scale, frame, styles,
+                                TERRAIN_GROUP[r1]))
