@@ -15,13 +15,16 @@ from qgis.core import QgsProject
 
 from . import project_folders as folders
 from . import terrain
-from .setup_workspace import TerrainPanel, WorkspacePanel
+from .setup_workspace import ReviewNeeded, TerrainPanel, WorkspacePanel
 from .tool_window import ToolWindow, load_script
 
 MODULE = "qgis_project_setup"
 BASEMAP_GROUP = "Basemaps (loose layers at the bottom)"
 REPORT_TO = "the log in the Project Setup window"
-GREEN, GREY, AMBER = "#2E7D32", "#888888", "#B26A00"
+GREEN, GREY, AMBER = "green", "grey", "amber"   # keys into SetupWindow.colours
+# WCAG AA (4.5:1) on the QGIS light and dark backgrounds
+COLOURS = {False: {GREEN: "#1B5E20", GREY: "#595959", AMBER: "#8A4F00"},
+           True: {GREEN: "#7CCB80", GREY: "#B0B0B0", AMBER: "#E0A040"}}
 # Where the setup datasets sit in the R1 layer tree (the console script's own groups differ)
 R1_GROUP = {"Nodes": "POI", "Boundaries": "AOI", "Connectivity": "Network", "Landcover": "Natural · Areas",
             "Waterbody": "Natural · Watercourses", "Disaster Risk": "Disaster"}
@@ -47,6 +50,7 @@ class SetupWindow(ToolWindow):
         self.script_path = script_path
         self.mod = load_script(script_path, MODULE)
         self.items = {}      # dataset name -> tree item
+        self.colours = COLOURS[self.palette().color(self.backgroundRole()).lightness() < 128]
         self.build_frame("Set up project")
         self.build_ui()
         self.restore_frame()
@@ -74,13 +78,14 @@ class SetupWindow(ToolWindow):
         self.b_path.textChanged.connect(lambda _: self.b_file.setChecked(True))
         tb = QToolButton()
         tb.setText("…")
+        tb.setAccessibleName("Browse for the project boundary shapefile")
+        tb.setToolTip("Browse for the project boundary shapefile")
         tb.clicked.connect(self.browse_boundary)
         row.addWidget(self.b_path, 1)
         row.addWidget(tb)
         lay.addLayout(row)
         self.b_info = QLabel("")
         self.b_info.setWordWrap(True)
-        self.b_info.setStyleSheet("color:#666")
         lay.addWidget(self.b_info)
         self.side.addWidget(g)
 
@@ -102,20 +107,36 @@ class SetupWindow(ToolWindow):
         f.addRow(self.restyle)
         self.side.addWidget(g)
 
-        g = QGroupBox("3. What happens")
+        self.workspace = WorkspacePanel(self)
+        self.terrain = TerrainPanel(self.workspace)
+        g = QGroupBox("3. Project folders")
         lay = QVBoxLayout(g)
-        info = QLabel("Builds the missing groups, adds the boundary (and its bookmark), the ticked "
-                      "basemaps and live datasets (switched off, nothing downloaded) and the OSM "
-                      "local roads, applies the setup styles, then sets the project CRS to the "
-                      "boundary and zooms to it at a golden scale. Safe to run again.")
+        self.folder_note = QLabel()
+        self.folder_note.setWordWrap(True)
+        lay.addWidget(self.folder_note)
+        open_tab = QPushButton("Choose the mode and folders…")
+        open_tab.setToolTip("Setup mode, project root, project name and shared directory are on the "
+                            "Project folders tab")
+        open_tab.clicked.connect(lambda: self.tabs.setCurrentWidget(self.workspace))
+        lay.addWidget(open_tab)
+        self.side.addWidget(g)
+        self.workspace.mode.currentIndexChanged.connect(self.folder_summary)
+        self.workspace.root_field.textChanged.connect(self.folder_summary)
+
+        g = QGroupBox("4. What happens")
+        lay = QVBoxLayout(g)
+        info = QLabel("In the R1 modes it first creates (or checks) the project folders and saves the "
+                      "project inside 01 QGIS Project. Then it builds the missing groups, adds the "
+                      "boundary (and its bookmark), the ticked basemaps and live datasets (switched "
+                      "off, nothing downloaded) and the OSM local roads, applies the setup styles, "
+                      "and sets the project CRS to the boundary. Datasets found in 02 Datasets are "
+                      "then loaded into their groups, and the terrain is built last if ticked. "
+                      "Safe to run again.")
         info.setWordWrap(True)
-        info.setStyleSheet("color:#444")
         lay.addWidget(info)
         self.side.addWidget(g)
 
-        self.workspace = WorkspacePanel(self)
-        self.terrain = TerrainPanel(self.workspace)
-        g = QGroupBox("4. Terrain (optional)")
+        g = QGroupBox("5. Terrain (optional)")
         QVBoxLayout(g).addWidget(self.terrain)
         self.side.addWidget(g)
         self.finish_side()
@@ -128,7 +149,13 @@ class SetupWindow(ToolWindow):
         self.tree.itemChanged.connect(self.on_item_changed)
         self.tabs.addTab(self.tree, "Layer tree")
         self.tabs.addTab(self.workspace, "Project folders")
+        self.folder_summary()
         self.mode_changed()
+
+    def folder_summary(self, *_):
+        mode = self.workspace.mode.currentText()
+        root = self.workspace.root_field.text().strip()
+        self.folder_note.setText("%s.\n%s" % (mode, root if root else "No project root chosen yet."))
 
     @property
     def r1(self):
@@ -273,10 +300,9 @@ class SetupWindow(ToolWindow):
         groups = m.find_groups(root, group)
         return bool(groups) and m.find_layer_index(groups[0], name) is not None
 
-    @staticmethod
-    def set_status(it, text, color):
+    def set_status(self, it, text, colour):
         it.setText(1, text)
-        it.setForeground(1, QBrush(QColor(color)))
+        it.setForeground(1, QBrush(QColor(self.colours[colour])))
 
     # ---- preview --------------------------------------------------------------------
     def refresh(self):
@@ -359,6 +385,11 @@ class SetupWindow(ToolWindow):
             rows = self.workspace.choices() if r1 else []
             root = self.workspace.root_path() if r1 else None
             project_file = self.workspace.project_file(root) if r1 else None
+        except ReviewNeeded as note:
+            self.tabs.setCurrentWidget(self.workspace)
+            self.statusBar().showMessage(str(note))
+            self.say(str(note))
+            return
         except ValueError as error:
             QMessageBox.warning(self, "Project Setup", str(error))
             return

@@ -5,13 +5,17 @@ import os
 
 from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QPushButton, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 from qgis.core import QgsMapLayerProxyModel, QgsProject, QgsUnitTypes
 from qgis.gui import QgsMapLayerComboBox, QgsProjectionSelectionWidget
 
 from . import project_folders as folders
+
+
+class ReviewNeeded(ValueError):
+    """The first run only scans: the user checks the detected datasets, then runs again."""
 
 
 class WorkspacePanel(QWidget):
@@ -83,6 +87,10 @@ class WorkspacePanel(QWidget):
 
     def scan(self):
         self.invalidate()
+        self.scan_button.setEnabled(False)
+        self.notice.setText("Scanning the folders, this can take a while for large directories...")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.processEvents()
         try:
             root = self.root_path()
             shared = self.shared.text().strip()
@@ -96,6 +104,7 @@ class WorkspacePanel(QWidget):
                 if not path.is_dir():
                     continue
                 for name, uri, provider, group in folders.scan(path):
+                    QApplication.processEvents()
                     if (uri, provider) in seen:
                         continue
                     seen.add((uri, provider))
@@ -108,6 +117,7 @@ class WorkspacePanel(QWidget):
                     self.table.setItem(row, 0, item)
                     combo = QComboBox()
                     combo.addItem("Choose group")
+                    combo.setAccessibleName("Layer group for " + name)
                     combo.addItems([g for g in folders.GROUPS if g != "-" * 60])
                     if group:
                         combo.setCurrentText(group)
@@ -122,6 +132,9 @@ class WorkspacePanel(QWidget):
             self.notice.setText(f"{len(seen)} local datasets found. Tick the sources and check their groups.")
         except Exception as error:
             self.notice.setText(str(error))
+        finally:
+            QApplication.restoreOverrideCursor()
+            self.scan_button.setEnabled(True)
 
     def root_path(self):
         value = self.root_field.text().strip()
@@ -135,7 +148,9 @@ class WorkspacePanel(QWidget):
             if self.scanned is None:
                 raise ValueError(self.notice.text())
             if self.table.rowCount():
-                raise ValueError("Review the detected datasets on the Project folders tab, then run setup.")
+                self.notice.setText("Review the %d detected datasets below, then press Set up project again."
+                                    % self.table.rowCount())
+                raise ReviewNeeded(self.notice.text())
         rows = []
         for i in range(self.table.rowCount()):
             item = self.table.item(i, 0)
@@ -162,11 +177,20 @@ class WorkspacePanel(QWidget):
 class TerrainPanel(QWidget):
     def __init__(self, workspace):
         super().__init__()
-        form = QFormLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
         self.enabled = QCheckBox("Build terrain for the boundary")
-        form.addRow(self.enabled)
+        outer.addWidget(self.enabled)
+        body = QWidget()
+        outer.addWidget(body)
+        form = QFormLayout(body)
+        form.setContentsMargins(0, 0, 0, 0)
+        body.setEnabled(False)
+        self.enabled.toggled.connect(body.setEnabled)
         self.source = QLineEdit()
         self.source.setPlaceholderText("Blank downloads Copernicus GLO-30 (surface elevations)")
+        self.source.setToolTip("A local DEM in metres. Leave blank to download Copernicus GLO-30 tiles "
+                               "(30 m, surface elevations) for the clip area.")
         workspace.path_row(form, "Raw DEM (elevations in metres)", self.source)
         self.boundary = QgsMapLayerComboBox()
         self.boundary.setFilters(QgsMapLayerProxyModel.PolygonLayer)
@@ -175,6 +199,7 @@ class TerrainPanel(QWidget):
         form.addRow("Terrain boundary", self.boundary)
         self.crs_mode = QComboBox()
         self.crs_mode.addItems(["Project CRS", "Boundary CRS", "Choose a projected CRS"])
+        self.crs_mode.setToolTip("The DEM is warped to this CRS. It must be projected, in metres.")
         form.addRow("DEM target CRS", self.crs_mode)
         self.custom_crs = QgsProjectionSelectionWidget()
         self.custom_crs.setCrs(QgsProject.instance().crs())
@@ -184,13 +209,21 @@ class TerrainPanel(QWidget):
         self.scale = QComboBox()
         self.scale.addItem("1:40,000", 40000)
         self.scale.addItem("1:20,000", 20000)
+        self.scale.setToolTip("The clip is sized for the page at this scale: 16.8 km wide at 1:40,000 on A3, "
+                              "8.4 km at 1:20,000.")
         self.frame = QComboBox()
         for text, value in [("Cover A3 and widescreen", "Both"), ("A3 landscape (420 × 297 mm)", "A3"),
                             ("PowerPoint widescreen (13⅓ × 7½ in)", "16:9")]:
             self.frame.addItem(text, value)
+        self.frame.setToolTip("Both: the clip covers an A3 landscape page and a 16:9 slide, so one DEM "
+                              "serves either layout. A3 or 16:9 alone gives a tighter clip.")
         form.addRow("Map scale", self.scale)
         form.addRow("Full-bleed frame", self.frame)
-        note = QLabel("The clip covers the page around the boundary. Elevation, contours and hillshade share the warped DEM. Slope is a separate percent raster.")
+        note = QLabel("The clip covers the page around the boundary, plus 5% so slope and hillshade have "
+                      "data at the edge. Elevation, contours and hillshade share one warped DEM. Slope is a "
+                      "separate percent raster, added switched off. Elevation is 65% opaque so the hillshade "
+                      "underneath shows relief. Contours aim for about 25 lines across the elevation range, "
+                      "every fifth one an index line, so they stay readable at this scale.")
         note.setWordWrap(True)
         form.addRow(note)
 
