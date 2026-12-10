@@ -32,8 +32,9 @@ def main():
         src = os.path.join(HERE, "lup_tables_plugin", f)
         if os.path.isfile(src) and not f.endswith(".pyc"):
             shutil.copy2(src, BUILD)
-    for f in ("lup_pipeline.py", "lup_widget.py", "lup_colors.py", "lup_qgis_tool.py", "README.md"):
+    for f in ("lup_pipeline.py", "lup_widget.py", "lup_colors.py", "lup_qgis_tool.py", "lup_report_refresh.py"):
         shutil.copy2(os.path.join(HERE, f), BUILD)
+    shutil.copy2(os.path.join(HERE, "LUP_README.md"), os.path.join(BUILD, "README.md"))
 
     # default data, copied to <profile>/lup_tool on first run
     shutil.copy2(os.path.join(HERE, "LUP_template.pptx"), os.path.join(BUILD, "data", "LUP_template.pptx"))

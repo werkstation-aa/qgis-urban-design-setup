@@ -6,7 +6,12 @@ Urban design project tools in one QGIS plugin, under the **Urban Design Setup** 
 |---|---|
 | **Project Setup** | Builds the standard layer tree, adds basemaps, live Indonesian datasets (ArcGIS REST), OSM local roads and QML styles |
 | **Project Arrange** | Sorts the loaded layers into the setup tree and styles them |
+| **Data Manager** | Finds layers sharing a file, service URL or source folder. Select the layers and a replacement to relink them together. |
+| **Create Layers from Fields** | Creates one map layer per checked field, each with its own colour ramp, in a new group beside the source |
+| **Join Attributes by Cross Reference** | Append joined fields to the target by default, then save the layer edits. Choose a temporary layer for one-to-many matches or to drop unmatched features. |
+| **Generate Field for Area or Length** | Add or refresh `Area_sqm` and `Area_Ha` on polygons, or `Length_m` and `Length_km` on lines. Updates all features and respects open edits |
 | **Layout Automation** | Spatial bookmark × map theme → print layout pages and 300 dpi images |
+| **Theme Builder** | Pick a saved basemap theme and tick content layers such as Land Use, FAR and BCR. Creates one named QGIS map theme per layer for use in the Layers panel and Layout Automation. |
 | **Export Land Use** | Land use plan → Excel database with pivots + PowerPoint tables and charts ([details](LUP_README.md)) |
 | **Export Pivot to Excel** | Any vector layer → Excel pivot coloured by its symbology |
 | **Land Use Population** | Resident / visitor / worker population per parcel from SNI 03-1733-2004 and Permen PU 26/2008 standards, with Excel and PowerPoint output |
@@ -19,6 +24,14 @@ Export Land Use and Export Pivot are also available in the Processing Toolbox. E
 - Or download the zip from the releases and use **Install from ZIP**.
 
 Requires QGIS 3.22 or newer.
+
+## Data Manager
+
+Data Manager is available from the Urban Design Setup menu and toolbar. File and folder matching covers local OGR vector and GDAL raster sources. Folder changes retain filenames. URL matching covers layers with the same decoded WMS, WFS or ArcGIS service URL. Replacement datasets must support the existing sublayers, geometry and fields. Save the project to keep the new links.
+
+## Create layers from fields
+
+Right-click a point, line or polygon layer and choose **Create Layers from Fields**. Tick the fields, pick a colour ramp for each and enter the group name. Every output uses QGIS **Categorized** symbology with one category per distinct field value, including numeric values. The new group sits directly above the source. Its first layer is visible. Switch on the other layers in the Layers panel to view them.
 
 ## Repository layout
 

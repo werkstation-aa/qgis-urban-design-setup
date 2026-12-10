@@ -35,7 +35,8 @@ DIST = os.path.join(HERE, "dist")
 BUILD = os.path.join(DIST, "build_pack", NAME)
 VENDOR_PKGS = ["python-pptx", "XlsxWriter", "typing_extensions", "comtypes"]
 
-SCRIPTS = ["qgis_project_setup_r2.py", "qgis_project_arrange.py", "qgis_layout_automation.py"]
+SCRIPTS = ["qgis_project_setup_r2.py", "qgis_project_arrange.py", "qgis_layout_automation.py",
+           "QGIS_Join_Attributes_by_Crossreference.py"]
 SHELL_EXCLUDE = {"icons_preview.png", "ICON_BRIEF.md"}  # design notes stay out of the plugin
 # vendor parts the plugin never imports: tests (with binary type libraries), COM server
 # registration, OLE-object icons of python-pptx
@@ -45,7 +46,7 @@ VENDOR_PRUNE = [os.path.join("comtypes", "test"), os.path.join("comtypes", "serv
                 os.path.join("pptx", "templates", "pptx-icon.emf"),
                 os.path.join("pptx", "templates", "xlsx-icon.emf")]
 PLACEHOLDER = "REPLACE_ME"
-LUP = ["lup_pipeline.py", "lup_widget.py", "lup_colors.py", "lup_qgis_tool.py"]
+LUP = ["lup_pipeline.py", "lup_widget.py", "lup_colors.py", "lup_qgis_tool.py", "lup_report_refresh.py"]
 LUP_README = "LUP_README.md"  # shipped as lup/README.md
 # automation_pack/icons/ is the master copy; the standalone plugins get the same files
 STANDALONE_ICONS = {"lup.svg": os.path.join("lup_tables_plugin", "icon.svg"),
