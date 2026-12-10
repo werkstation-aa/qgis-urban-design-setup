@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Layers sharing a data source</title>
+  <path d="M11 16h9M20 7v18m0-18h5m-5 18h5" fill="none" stroke="#52728a" stroke-width="2.4"/>
+  <g stroke="#344654" stroke-width="1.4">
+    <path d="M2 9v13c0 5 13 5 13 0V9" fill="#97c7ce"/>
+    <ellipse cx="8.5" cy="9" rx="6.5" ry="3.2" fill="#d6ecec"/>
+    <path d="M2 15c1 4 12 4 13 0" fill="none"/>
+    <path d="m22 7 4.5-3 4.5 3-4.5 3z" fill="#edb766"/>
+    <path d="m22 25 4.5-3 4.5 3-4.5 3z" fill="#91bd86"/>
+  </g>
+</svg>

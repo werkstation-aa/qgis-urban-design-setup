@@ -42,7 +42,7 @@ SETUP_SCRIPT = os.path.join(SCRIPTS, "qgis_project_setup_r2.py")
 STYLES_DIR = os.path.join(SCRIPTS, "styles")  # QML styles shared by Project Setup and Project Arrange
 ARRANGE_SCRIPT = os.path.join(SCRIPTS, "qgis_project_arrange.py")
 LAYOUT_SCRIPT = os.path.join(SCRIPTS, "qgis_layout_automation.py")
-LUP_MODULES = ("lup_pipeline", "lup_colors", "lup_widget", "lup_qgis_tool")
+LUP_MODULES = ("lup_pipeline", "lup_colors", "lup_report_refresh", "lup_widget", "lup_qgis_tool")
 LUP_SEED = ("lup_colours.json", "LUP_template.pptx", "RDTR_Colour Code.xlsx")
 
 
@@ -108,6 +108,8 @@ class AutomationPackPlugin:
         self.actions = []
         self.layer_action = None
         self.pop_layer_action = None
+        self.field_layer_action = None
+        self.attribute_actions = []
         self.windows = {}
 
     # ---- setup -----------------------------------------------------------
@@ -124,6 +126,22 @@ class AutomationPackPlugin:
                   "setup.svg", self.open_setup)
         self._add("Project Arrange…", "Sort the loaded layers into the project setup tree and style them",
                   "arrange.svg", self.open_arrange)
+        self._add("Data Manager…", "Find shared data sources and change them together",
+                  "data_manager.svg", self.open_data_manager)
+        self.field_layer_action = self._add(
+            "Create Layers from Fields…", "Create one styled layer per field in a new group",
+            "field_layers.svg", self.open_field_layers)
+        self.iface.addCustomActionForLayerType(self.field_layer_action, "", QgsMapLayer.VectorLayer, True)
+        self.attribute_actions = [
+            self._add("Join Attributes by Cross Reference…", "Map categories and copy fields from another layer",
+                      "cross_reference.svg", self.open_cross_reference),
+            self._add("Generate Field for Area or Length…", "Calculate metric fields on the active line or polygon layer",
+                      "measure_fields.svg", self.open_measure_fields),
+        ]
+        for action in self.attribute_actions:
+            self.iface.addCustomActionForLayerType(action, "", QgsMapLayer.VectorLayer, True)
+        self._add("Theme Builder…", "Create map themes from a saved base and one content layer each",
+                  "theme_builder.svg", self.open_theme_builder)
         self._add("Layout Automation…", "Bookmark x map themes -> print layout pages and 300 dpi images",
                   "layout.svg", self.open_layout)
         self._add("Export Land Use (Excel + PowerPoint)…", "Preview and export Land Use Plan tables and charts",
@@ -164,6 +182,11 @@ class AutomationPackPlugin:
             self.iface.removeCustomActionForLayerType(self.layer_action)
         if self.pop_layer_action is not None:
             self.iface.removeCustomActionForLayerType(self.pop_layer_action)
+        if self.field_layer_action is not None:
+            self.iface.removeCustomActionForLayerType(self.field_layer_action)
+        for action in self.attribute_actions:
+            self.iface.removeCustomActionForLayerType(action)
+        self.attribute_actions.clear()
         for a in self.actions:
             self.iface.removePluginMenu(MENU, a)
         self.actions = []
@@ -204,6 +227,32 @@ class AutomationPackPlugin:
         return w
 
     # ---- tools -----------------------------------------------------------
+    def open_theme_builder(self):
+        from .theme_builder import ThemeBuilder
+        ThemeBuilder(self.iface.mainWindow()).exec_()
+
+    def open_data_manager(self):
+        from .data_manager import DataManager
+        DataManager(self.iface.mainWindow()).exec_()
+
+    def open_cross_reference(self):
+        from .scripts.QGIS_Join_Attributes_by_Crossreference import run
+        run(self.iface.activeLayer())
+
+    def open_measure_fields(self):
+        from .measure_fields import run
+        run(self.iface)
+
+    def open_field_layers(self):
+        from qgis.core import QgsLayerTreeLayer, QgsVectorLayer
+        from .field_layers import FieldLayersDialog
+        node = self.iface.layerTreeView().currentNode()
+        if not isinstance(node, QgsLayerTreeLayer) or not isinstance(node.layer(), QgsVectorLayer) or not node.layer().isSpatial():
+            QMessageBox.information(self.iface.mainWindow(), "Create Layers from Fields",
+                                    "Select a point, line or polygon layer in the Layers panel.")
+            return
+        FieldLayersDialog(node, self.iface.mainWindow()).exec_()
+
     def open_setup(self):
         from .setup_window import SetupWindow
         self.show_window("setup", lambda: SetupWindow(self.iface, SETUP_SCRIPT, self.iface.mainWindow()))

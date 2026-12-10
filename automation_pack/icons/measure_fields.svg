@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Measure a parcel or line</title>
+  <path d="m3 9 10-6 11 5-4 12-14-1z" fill="#9dc99c" stroke="#345936" stroke-width="1.6" stroke-linejoin="round"/>
+  <g transform="rotate(-32 18 21)" stroke="#523d29" stroke-linejoin="round">
+    <rect x="4" y="17" width="26" height="8" rx="1" fill="#f6bd70" stroke-width="1.6"/>
+    <path d="M9 17v4m5-4v3m5-3v4m5-4v3" fill="none" stroke-width="1.5"/>
+  </g>
+</svg>

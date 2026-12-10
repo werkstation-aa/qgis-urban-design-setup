@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Join matching rows across two tables</title>
+  <g stroke="#333" stroke-width="1.4" stroke-linejoin="round">
+    <rect x="1.6" y="3" width="10" height="19" rx="1.5" fill="#fff"/>
+    <rect x="20.4" y="10" width="10" height="19" rx="1.5" fill="#fff"/>
+    <path d="M2 9h9v6H2z" fill="#84b8dd"/>
+    <path d="M21 16h9v6h-9z" fill="#84b8dd"/>
+  </g>
+  <path d="M8 12h6q2 0 2 2v3q0 2 2 2h6" fill="none" stroke="#285c88" stroke-width="2.6"/>
+  <path d="m22 15 5 4-5 4z" fill="#285c88"/>
+</svg>
