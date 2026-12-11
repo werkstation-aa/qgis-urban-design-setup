@@ -2,7 +2,7 @@
 Build dist/vector_pivot_export.zip - the Vector Pivot Export QGIS plugin, ready for
 Plugins > Manage and Install Plugins > Install from ZIP.
 
-    py build_vpe_zip.py
+    py _tools/build_vpe_zip.py
 
 Bundles the pure-Python packages QGIS lacks (XlsxWriter, comtypes) in vendor/.
 Needs internet once to download them (cached by pip afterwards).
@@ -14,7 +14,7 @@ import subprocess
 import sys
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root (this file is in _tools/)
 SRC = os.path.join(HERE, "vector_pivot_plugin")
 NAME = "vector_pivot_export"
 DIST = os.path.join(HERE, "dist")

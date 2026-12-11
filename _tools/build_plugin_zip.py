@@ -2,7 +2,7 @@
 Build dist/lup_tables.zip - the Export Land Use QGIS plugin, ready for
 Plugins > Manage and Install Plugins > Install from ZIP.
 
-    py build_plugin_zip.py
+    py _tools/build_plugin_zip.py
 
 The zip is self-contained: plugin shell, calculations, window, Processing tool,
 colour library, slide template and the pure-Python packages QGIS lacks
@@ -17,7 +17,7 @@ import subprocess
 import sys
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root (this file is in _tools/)
 NAME = "lup_tables"
 DIST = os.path.join(HERE, "dist")
 BUILD = os.path.join(DIST, "build", NAME)
@@ -33,13 +33,13 @@ def main():
         if os.path.isfile(src) and not f.endswith(".pyc"):
             shutil.copy2(src, BUILD)
     for f in ("lup_pipeline.py", "lup_widget.py", "lup_colors.py", "lup_qgis_tool.py", "lup_report_refresh.py"):
-        shutil.copy2(os.path.join(HERE, f), BUILD)
-    shutil.copy2(os.path.join(HERE, "LUP_README.md"), os.path.join(BUILD, "README.md"))
+        shutil.copy2(os.path.join(HERE, "lup", f), BUILD)
+    shutil.copy2(os.path.join(HERE, "lup", "README.md"), os.path.join(BUILD, "README.md"))
 
     # default data, copied to <profile>/lup_tool on first run
-    shutil.copy2(os.path.join(HERE, "LUP_template.pptx"), os.path.join(BUILD, "data", "LUP_template.pptx"))
-    shutil.copy2(os.path.join(HERE, "RDTR_Colour Code.xlsx"), os.path.join(BUILD, "data", "RDTR_Colour Code.xlsx"))
-    with open(os.path.join(HERE, "lup_colours.json"), encoding="utf-8") as fh:
+    shutil.copy2(os.path.join(HERE, "lup", "LUP_template.pptx"), os.path.join(BUILD, "data", "LUP_template.pptx"))
+    shutil.copy2(os.path.join(HERE, "lup", "RDTR_Colour Code.xlsx"), os.path.join(BUILD, "data", "RDTR_Colour Code.xlsx"))
+    with open(os.path.join(HERE, "lup", "lup_colours.json"), encoding="utf-8") as fh:
         cfg = json.load(fh)
     cfg.update(library="", aliases=cfg.get("aliases") or {}, overrides={})  # portable: use bundled library
     with open(os.path.join(BUILD, "data", "lup_colours.json"), "w", encoding="utf-8") as fh:

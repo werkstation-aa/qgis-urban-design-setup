@@ -1,9 +1,9 @@
 """
 Build dist/land_use_population.zip - the Land Use Population QGIS plugin on its own,
 ready for Plugins > Manage and Install Plugins > Install from ZIP.
-(The same tool is also inside the Urban Design Setup pack: py build_pack_zip.py)
+(The same tool is also inside the Urban Design Setup pack: py _tools/build_pack_zip.py)
 
-    py build_population_zip.py
+    py _tools/build_population_zip.py
 
 Bundles python-pptx and XlsxWriter in vendor/ (openpyxl, lxml, Pillow and typing_extensions
 ship with QGIS). Needs internet once to download them (cached by pip afterwards).
@@ -15,7 +15,7 @@ import subprocess
 import sys
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root (this file is in _tools/)
 NAME = "land_use_population"
 SRC = os.path.join(HERE, "land_use_population_plugin")
 DIST = os.path.join(HERE, "dist")

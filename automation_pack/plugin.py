@@ -3,7 +3,7 @@
 
 Every tool opens its own window; nothing runs in the Python Console.
 
-Layout inside the installed plugin folder (assembled by build_pack_zip.py):
+Layout inside the installed plugin folder (assembled by _tools/build_pack_zip.py):
     plugin.py           menu, toolbar, Processing provider, opens the windows
     tool_window.py      shared window frame (settings | preview tabs | run log)
     setup_window.py     Project Setup window     -> scripts/qgis_project_setup_r2.py

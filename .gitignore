@@ -9,11 +9,11 @@ Shapefile/
 Master LUP.xlsx
 Sample Table Output.pptx
 
-# Superseded script versions (the plugin uses qgis_project_setup_r2.py)
+# Superseded script versions, kept in _archive/ (the plugin uses scripts/qgis_project_setup_r2.py)
 qgis_project_setup.py
 qgis_project_setup R1.py
 
-# Local Windows installers / launchers for the standalone tools
+# Local Windows installers / launchers for the standalone LUP tool (lup/*.bat)
 *.bat
 
 # Design notes and previews, not part of the plugin

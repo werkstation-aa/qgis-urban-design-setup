@@ -3,16 +3,16 @@ Build dist/qgis_automation_pack.zip - every tool of this folder as ONE QGIS plug
 ("Urban Design Setup"),
 ready for Plugins > Manage and Install Plugins > Install from ZIP.
 
-    py build_pack_zip.py            release zip (stops if metadata.txt still has REPLACE_ME)
-    py build_pack_zip.py --draft    local test zip, placeholders allowed
+    py _tools/build_pack_zip.py            release zip (stops if metadata.txt still has REPLACE_ME)
+    py _tools/build_pack_zip.py --draft    local test zip, placeholders allowed
 
-The pack is assembled from the files in this folder, so it always carries the
+The pack is assembled from the files in the repo root, so it always carries the
 current versions:
     automation_pack/        plugin shell (menu, toolbar, Processing provider), LICENSE
-    scripts/                qgis_project_setup_r2.py, qgis_project_arrange.py,
+    scripts/                scripts/: qgis_project_setup_r2.py, qgis_project_arrange.py,
                             qgis_layout_automation.py (imported by the tool windows)
-    scripts/styles/         styles/*.qml, shared by Project Setup and Project Arrange
-    lup/                    lup_*.py + README.md            (Export Land Use)
+    scripts/styles/         scripts/styles/*.qml, shared by Project Setup and Project Arrange
+    lup/                    lup/lup_*.py + README.md           (Export Land Use)
     vector_pivot/           vector_pivot_plugin/*.py        (Vector Pivot Export)
     population/             land_use_population_plugin/pop_*  (Land Use Population)
     data/                   LUP template, RDTR colour library, colour settings
@@ -29,7 +29,7 @@ import subprocess
 import sys
 import zipfile
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # repo root (this file is in _tools/)
 NAME = "qgis_automation_pack"
 DIST = os.path.join(HERE, "dist")
 BUILD = os.path.join(DIST, "build_pack", NAME)
@@ -47,7 +47,7 @@ VENDOR_PRUNE = [os.path.join("comtypes", "test"), os.path.join("comtypes", "serv
                 os.path.join("pptx", "templates", "xlsx-icon.emf")]
 PLACEHOLDER = "REPLACE_ME"
 LUP = ["lup_pipeline.py", "lup_widget.py", "lup_colors.py", "lup_qgis_tool.py", "lup_report_refresh.py"]
-LUP_README = "LUP_README.md"  # shipped as lup/README.md
+LUP_README = os.path.join("lup", "README.md")
 # automation_pack/icons/ is the master copy; the standalone plugins get the same files
 STANDALONE_ICONS = {"lup.svg": os.path.join("lup_tables_plugin", "icon.svg"),
                     "pivot.svg": os.path.join("vector_pivot_plugin", "icon.svg"),
@@ -106,9 +106,9 @@ def main():
     check_metadata(draft)
     shutil.rmtree(os.path.dirname(BUILD), ignore_errors=True)  # OneDrive may keep a lock: tolerate leftovers
     copy_files(os.path.join(HERE, "automation_pack"), BUILD, exclude=SHELL_EXCLUDE)
-    copy_files(HERE, os.path.join(BUILD, "scripts"), SCRIPTS)
-    copy_files(os.path.join(HERE, "styles"), os.path.join(BUILD, "scripts", "styles"))
-    copy_files(HERE, os.path.join(BUILD, "lup"), LUP)
+    copy_files(os.path.join(HERE, "scripts"), os.path.join(BUILD, "scripts"), SCRIPTS)
+    copy_files(os.path.join(HERE, "scripts", "styles"), os.path.join(BUILD, "scripts", "styles"))
+    copy_files(os.path.join(HERE, "lup"), os.path.join(BUILD, "lup"), LUP)
     shutil.copy2(os.path.join(HERE, LUP_README), os.path.join(BUILD, "lup", "README.md"))
     copy_files(os.path.join(HERE, "vector_pivot_plugin"), os.path.join(BUILD, "vector_pivot"),
                ["__init__.py", "vpe_core.py", "vpe_layer.py", "vpe_algorithm.py", "vpe_widget.py"])
@@ -128,9 +128,9 @@ def main():
     # LUP defaults, copied to <profile>/lup_tool on first run
     data = os.path.join(BUILD, "data")
     os.makedirs(data, exist_ok=True)
-    shutil.copy2(os.path.join(HERE, "LUP_template.pptx"), os.path.join(data, "LUP_template.pptx"))
-    shutil.copy2(os.path.join(HERE, "RDTR_Colour Code.xlsx"), os.path.join(data, "RDTR_Colour Code.xlsx"))
-    with open(os.path.join(HERE, "lup_colours.json"), encoding="utf-8") as fh:
+    shutil.copy2(os.path.join(HERE, "lup", "LUP_template.pptx"), os.path.join(data, "LUP_template.pptx"))
+    shutil.copy2(os.path.join(HERE, "lup", "RDTR_Colour Code.xlsx"), os.path.join(data, "RDTR_Colour Code.xlsx"))
+    with open(os.path.join(HERE, "lup", "lup_colours.json"), encoding="utf-8") as fh:
         cfg = json.load(fh)
     cfg.update(library="", aliases=cfg.get("aliases") or {}, overrides={})  # portable: use bundled library
     with open(os.path.join(data, "lup_colours.json"), "w", encoding="utf-8") as fh:

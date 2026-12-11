@@ -14,7 +14,7 @@ Urban design project tools in one QGIS plugin, under the **Urban Design Setup** 
 | **Generate Field for Area or Length** | Add or refresh `Area_sqm` and `Area_Ha` on polygons, or `Length_m` and `Length_km` on lines. Updates all features and respects open edits |
 | **Layout Automation** | Spatial bookmark × map theme → print layout pages and 300 dpi images |
 | **Theme Builder** | Pick a saved basemap theme and tick content layers such as Land Use, FAR and BCR. Creates one named QGIS map theme per layer for use in the Layers panel and Layout Automation. |
-| **Export Land Use** | Land use plan → Excel database with pivots + PowerPoint tables and charts ([details](LUP_README.md)) |
+| **Export Land Use** | Land use plan → Excel database with pivots + PowerPoint tables and charts ([details](lup/README.md)) |
 | **Export Pivot to Excel** | Any vector layer → Excel pivot coloured by its symbology |
 | **Land Use Population** | Resident / visitor / worker population per parcel from SNI 03-1733-2004 and Permen PU 26/2008 standards, with Excel and PowerPoint output |
 
@@ -48,18 +48,20 @@ Right-click a point, line or polygon layer and choose **Create Layers from Field
 | Path | Contents |
 |---|---|
 | `automation_pack/` | Plugin shell: `metadata.txt`, `plugin.py`, tool windows, icons, `LICENSE` |
-| `qgis_project_setup_r2.py`, `qgis_project_arrange.py`, `qgis_layout_automation.py` | Project Setup / Arrange / Layout scripts (also runnable from the QGIS Python Console) |
-| `styles/` | QML layer styles used by Project Setup and Project Arrange |
-| `lup_*.py`, `LUP_template.pptx`, `RDTR_Colour Code.xlsx`, `lup_colours.json` | Export Land Use |
+| `scripts/` | Project Setup / Arrange / Layout and Join by Cross Reference scripts (also runnable from the QGIS Python Console) |
+| `scripts/styles/` | QML layer styles used by Project Setup and Project Arrange |
+| `lup/` | Export Land Use: `lup_*.py`, slide template, RDTR colour library, colour settings, standalone launchers ([details](lup/README.md)) |
 | `vector_pivot_plugin/` | Export Pivot to Excel |
 | `land_use_population_plugin/` | Land Use Population |
 | `lup_tables_plugin/` | Standalone Export Land Use plugin (older packaging) |
-| `build_pack_zip.py` | Builds the plugin zip |
+| `_tools/` | Build scripts: `build_pack_zip.py` builds the pack; the others build the standalone plugins |
+| `docs/` | GORUT Field Atlas, a showcase page of the tools |
+| `_archive/` | Superseded scripts, kept for reference |
 
 ## Build the plugin zip
 
 ```
-py build_pack_zip.py
+py _tools/build_pack_zip.py
 ```
 
 The zip is written to `dist/qgis_automation_pack.zip`. The build downloads python-pptx, XlsxWriter, typing_extensions and comtypes once with pip and bundles them in `vendor/` (their licences are kept in `vendor/LICENSES/`).
