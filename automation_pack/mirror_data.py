@@ -202,7 +202,8 @@ class MirrorData(QDialog):
         if not target:
             text = "Choose the target project."
         else:
-            text = (f"{len(layers)} layers, {len(datasets)} datasets to copy into "
+            text = (f"{len(layers)} layer{'s' * (len(layers) != 1)}, {len(datasets)} "
+                    f"dataset{'s' * (len(datasets) != 1)} to copy into "
                     f"{os.path.dirname(target)}. Data keeps its folder path relative to the project folder.")
         self.status.setText(text)
         self.apply.setEnabled(bool(layers and target and self.group.currentText().strip()))
