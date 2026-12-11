@@ -81,20 +81,30 @@ def find_or_make_group(root, path):
     return node
 
 
-def mirror(layers, src_home, target_file, group_path, with_style, log):
-    """Returns the number of datasets copied."""
+def is_open_project(path):
     current = QgsProject.instance().fileName()
-    if current and os.path.normcase(os.path.abspath(current)) == os.path.normcase(os.path.abspath(target_file)):
-        raise ValueError("The target is the open project. Choose another project.")
+    return bool(current) and os.path.normcase(os.path.abspath(current)) == os.path.normcase(os.path.abspath(path))
+
+
+def mirror(layers, src_home, target_file, group_path, with_style, log):
+    """Push into target_file and save it, or pull into the open project when target_file is None
+    (left unsaved). Returns the number of datasets copied."""
+    if target_file and is_open_project(target_file):
+        raise ValueError("The target is the open project. Use Pull, or choose another project.")
     for layer in layers:
         if isinstance(layer, QgsVectorLayer) and layer.isEditable() and layer.isModified():
             raise ValueError(f"Save or discard the edits of {layer.name()} first.")
         if layer.providerType() == "memory":
             raise ValueError(f"{layer.name()} is a temporary layer with no file. Save it to a file first.")
-    target = QgsProject()
-    if not target.read(target_file):
-        raise ValueError(f"Could not read {target_file}: {target.error()}")
-    dst_home = os.path.dirname(os.path.abspath(target_file))
+    if target_file:
+        target = QgsProject()
+        if not target.read(target_file):
+            raise ValueError(f"Could not read {target_file}: {target.error()}")
+    else:
+        target = QgsProject.instance()
+        if not target.fileName():
+            raise ValueError("Save the open project first, so the copied data has a project folder.")
+    dst_home = os.path.dirname(os.path.abspath(target.fileName()))
     group = find_or_make_group(target.layerTreeRoot(), group_path)
     registry = QgsProviderRegistry.instance()
     copied = {}  # one copy per dataset, shared by all its layers
@@ -123,9 +133,10 @@ def mirror(layers, src_home, target_file, group_path, with_style, log):
             style.writeToLayer(new)
         target.addMapLayer(new, False)
         group.addLayer(new)
-    shutil.copy2(target_file, target_file + ".bak")
-    if not target.write():
-        raise ValueError(f"Could not save {target_file}: {target.error()}")
+    if target_file:
+        shutil.copy2(target_file, target_file + ".bak")
+        if not target.write():
+            raise ValueError(f"Could not save {target_file}: {target.error()}")
     return len(copied)
 
 
@@ -134,26 +145,26 @@ class MirrorData(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Mirror Data")
         self.resize(640, 480)
+        self.iface = iface
+        self.source = None  # pull: the other project, kept alive while its layers are listed
         layout = QVBoxLayout(self)
         form = QFormLayout()
         layout.addLayout(form)
-        self.layers = QListWidget()
-        selected = {l.id() for l in iface.layerTreeView().selectedLayers()}
-        self.rows = [n.layer() for n in QgsProject.instance().layerTreeRoot().findLayers()
-                     if isinstance(n.layer(), (QgsVectorLayer, QgsRasterLayer))]
-        for layer in self.rows:
-            path = file_path(layer)
-            item = QListWidgetItem(f"{layer.name()}  ({os.path.basename(path)})" if path else layer.name())
-            item.setCheckState(Qt.Checked if layer.id() in selected else Qt.Unchecked)
-            self.layers.addItem(item)
-        form.addRow("Layers to copy", self.layers)
+        self.direction = QComboBox()
+        self.direction.addItems(["Push: copy layers of this project into another project",
+                                 "Pull: copy layers of another project into this one"])
+        self.direction.setToolTip("Use Pull when the target project is the one open in this QGIS window.")
+        form.addRow("Direction", self.direction)
         self.target = QLineEdit()
         self.target.setReadOnly(True)
         browse = QPushButton("Browse…")
         row = QHBoxLayout()
         row.addWidget(self.target)
         row.addWidget(browse)
-        form.addRow("Target project", row)
+        self.project_label = QLabel()
+        form.addRow(self.project_label, row)
+        self.layers = QListWidget()
+        form.addRow("Layers to copy", self.layers)
         self.group = QComboBox()
         self.group.setEditable(True)
         self.group.setToolTip("Pick a group or type a new one; use / for subgroups, e.g. Base/Roads.")
@@ -172,51 +183,91 @@ class MirrorData(QDialog):
         self.apply = buttons.button(QDialogButtonBox.Ok)
         self.apply.setText("Mirror")
         layout.addWidget(buttons)
+        self.direction.currentIndexChanged.connect(self.set_direction)
         browse.clicked.connect(self.choose)
         self.layers.itemChanged.connect(self.preview)
         self.group.editTextChanged.connect(self.preview)
         buttons.accepted.connect(self.submit)
         buttons.rejected.connect(self.reject)
+        self.set_direction()
+
+    def pull(self):
+        return self.direction.currentIndex() == 1
+
+    def fill_layers(self, project, ticked):
+        self.layers.clear()
+        self.rows = [n.layer() for n in project.layerTreeRoot().findLayers()
+                     if isinstance(n.layer(), (QgsVectorLayer, QgsRasterLayer))]
+        for layer in self.rows:
+            path = file_path(layer)
+            item = QListWidgetItem(f"{layer.name()}  ({os.path.basename(path)})" if path else layer.name())
+            item.setCheckState(Qt.Checked if layer.id() in ticked else Qt.Unchecked)
+            self.layers.addItem(item)
+
+    def set_direction(self):
+        self.rows = []  # before the source project goes: its layers die with it
+        self.layers.clear()
+        self.source = None
+        self.target.clear()
+        self.group.clear()
+        self.project_label.setText("Source project" if self.pull() else "Target project")
+        if self.pull():
+            self.group.addItems(group_paths(QgsProject.instance().layerTreeRoot()))
+        else:
+            self.fill_layers(QgsProject.instance(), {l.id() for l in self.iface.layerTreeView().selectedLayers()})
         self.preview()
 
     def selected(self):
         return [l for i, l in enumerate(self.rows) if self.layers.item(i).checkState() == Qt.Checked]
 
     def choose(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Target project", "", "QGIS projects (*.qgz *.qgs)")
+        path, _ = QFileDialog.getOpenFileName(self, self.project_label.text(), "", "QGIS projects (*.qgz *.qgs)")
         if not path:
+            return
+        if is_open_project(path):
+            QMessageBox.warning(self, "Mirror Data", "That is the project open in this window. Choose another one.")
             return
         project = QgsProject()
         if not project.read(path):
             QMessageBox.warning(self, "Mirror Data", f"Could not read {path}: {project.error()}")
             return
         self.target.setText(path)
-        self.group.clear()
-        self.group.addItems(group_paths(project.layerTreeRoot()))
+        if self.pull():
+            self.fill_layers(project, set())
+            self.source = project
+        else:
+            self.group.clear()
+            self.group.addItems(group_paths(project.layerTreeRoot()))
         self.preview()
 
     def preview(self):
         layers = self.selected()
         datasets = {os.path.normcase(p) for p in map(file_path, layers) if p}
         target = self.target.text()
+        home = os.path.dirname(QgsProject.instance().fileName()) if self.pull() else os.path.dirname(target)
         if not target:
-            text = "Choose the target project."
+            text = f"Choose the {self.project_label.text().lower()}."
+        elif self.pull() and not home:
+            text = "Save the open project first, so the copied data has a project folder."
         else:
             text = (f"{len(layers)} layer{'s' * (len(layers) != 1)}, {len(datasets)} "
                     f"dataset{'s' * (len(datasets) != 1)} to copy into "
-                    f"{os.path.dirname(target)}. Data keeps its folder path relative to the project folder.")
+                    f"{home}. Data keeps its folder path relative to the project folder.")
         self.status.setText(text)
         self.apply.setEnabled(bool(layers and target and self.group.currentText().strip()))
 
     def submit(self):
         lines = []
         try:
-            n = mirror(self.selected(), QgsProject.instance().homePath(), self.target.text(),
+            src_home = self.source.homePath() if self.pull() else QgsProject.instance().homePath()
+            n = mirror(self.selected(), src_home, None if self.pull() else self.target.text(),
                        self.group.currentText(), self.style.isChecked(), lines.append)
         except Exception as error:
             self.log.setText("\n".join(lines))
             QMessageBox.warning(self, "Mirror Data", str(error))
             return
-        QMessageBox.information(self, "Mirror Data", f"{len(self.selected())} layers added to "
-                                f"{self.group.currentText()}, {n} datasets mirrored.\n\n" + "\n".join(lines))
+        QMessageBox.information(self, "Mirror Data", f"{len(self.selected())} layer{'s' * (len(self.selected()) != 1)} added to "
+                                f"{self.group.currentText()}, {n} dataset{'s' * (n != 1)} mirrored."
+                                + (" Save the project to keep them." if self.pull() else "")
+                                + "\n\n" + "\n".join(lines))
         self.accept()

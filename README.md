@@ -7,7 +7,7 @@ Urban design project tools in one QGIS plugin, under the **Urban Design Setup** 
 | **Project Setup** | Builds the standard layer tree, adds basemaps, live Indonesian datasets (ArcGIS REST), OSM local roads and QML styles |
 | **Project Arrange** | Sorts the loaded layers into the setup tree and styles them |
 | **Data Manager** | Finds layers sharing a file, service URL or source folder. Select the layers and a replacement to relink them together. |
-| **Mirror Data** | Copies the ticked layers into a group of another project and their data files into that project's folder, keeping the folder path relative to the project. A dataset used by several layers is copied once. Optionally brings each layer's symbology. |
+| **Mirror Data** | Copies the ticked layers into a group of another project and their data files into that project's folder, keeping the folder path relative to the project. A dataset used by several layers is copied once. Optionally brings each layer's symbology. Push to another project, or pull into the open one. |
 | **Directory Sync** | Scans a folder and adds every dataset not yet in the project to its R1 layer group. |
 | **Create Layers from Fields** | Creates one map layer per checked field, each with its own colour ramp, in a new group beside the source |
 | **Join Attributes by Cross Reference** | Append joined fields to the target by default, then save the layer edits. Choose a temporary layer for one-to-many matches or to drop unmatched features. |
@@ -34,6 +34,8 @@ Data Manager is available from the Urban Design Setup menu and toolbar. File and
 ## Mirror Data
 
 Open **Mirror Data** from the Urban Design Setup menu or toolbar. Layers selected in the Layers panel start ticked. Choose the target project and pick a group or type a new one (`Base/Roads` for a subgroup). Local OGR and GDAL files are copied with their sidecar files (`.dbf`, `.prj`, `.aux.xml` and so on). Data in the source project folder keeps its relative path, and data from outside goes straight into the target project folder. Files already in the target are kept and never overwritten. Service and database layers are linked to their original source. Temporary layers must be saved to a file first. The target project is saved, and its previous version is kept as `<project>.bak`. Close the target project in any other QGIS window first.
+
+When the target project is open, run Mirror Data in that window and choose **Pull**. Pick the source project and tick its layers. The data is copied into the open project's folder and the layers appear at once. Nothing is written to the project file, so save it to keep them. The open project must be saved once, so it has a folder.
 
 ## Directory Sync
 
