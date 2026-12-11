@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Folder datasets added to layer groups</title>
+  <g stroke="#344654" stroke-width="1.4">
+    <path d="M2 8h6l2 2h7v12H2z" fill="#edb766"/>
+    <path d="m22 9 4.5-3 4.5 3-4.5 3z" fill="#97c7ce"/>
+    <path d="m22 16 4.5-3 4.5 3-4.5 3z" fill="#91bd86"/>
+    <path d="m22 23 4.5-3 4.5 3-4.5 3z" fill="#d6ecec"/>
+  </g>
+  <path d="M10 26h9m-3-3 3 3-3 3" fill="none" stroke="#52728a" stroke-width="2.4"/>
+</svg>

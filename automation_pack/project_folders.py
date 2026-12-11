@@ -125,6 +125,14 @@ def _source_key(registry, provider, uri, sublayers):
     return provider, path, name, parts.get("geometryType"), parts.get("layerName") if provider == "gdal" else None
 
 
+def not_loaded(project, found):
+    """Scan rows whose source no layer of the project uses yet."""
+    registry, sublayers = QgsProviderRegistry.instance(), {}
+    loaded = {_source_key(registry, layer.providerType(), layer.source(), sublayers)
+              for layer in project.mapLayers().values() if layer.providerType() in ("ogr", "gdal")}
+    return [row for row in found if _source_key(registry, row[2], row[1], sublayers) not in loaded]
+
+
 def _ordered_groups(root):
     available = defaultdict(list)
     for child in root.children():

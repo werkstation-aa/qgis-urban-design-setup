@@ -130,6 +130,8 @@ class AutomationPackPlugin:
                   "data_manager.svg", self.open_data_manager)
         self._add("Mirror Data…", "Copy layers and their data into a group of another project",
                   "mirror_data.svg", self.open_mirror_data)
+        self._add("Directory Sync…", "Add datasets from a folder that are not in the project yet to their layer groups",
+                  "directory_sync.svg", self.open_directory_sync)
         self.field_layer_action = self._add(
             "Create Layers from Fields…", "Create one styled layer per field in a new group",
             "field_layers.svg", self.open_field_layers)
@@ -240,6 +242,10 @@ class AutomationPackPlugin:
     def open_mirror_data(self):
         from .mirror_data import MirrorData
         MirrorData(self.iface, self.iface.mainWindow()).exec_()
+
+    def open_directory_sync(self):
+        from .directory_sync import DirectorySync
+        DirectorySync(self.iface.mainWindow()).exec_()
 
     def open_cross_reference(self):
         from .scripts.QGIS_Join_Attributes_by_Crossreference import run
