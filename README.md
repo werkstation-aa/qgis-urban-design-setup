@@ -9,6 +9,7 @@ Urban design project tools in one QGIS plugin, under the **Urban Design Setup** 
 | **Data Manager** | Finds layers sharing a file, service URL or source folder. Select the layers and a replacement to relink them together. |
 | **Mirror Data** | Copies the ticked layers into a group of another project and their data files into that project's folder, keeping the folder path relative to the project. A dataset used by several layers is copied once. Optionally brings each layer's symbology. Push to another project, or pull into the open one. |
 | **Directory Sync** | Scans a folder and adds every dataset not yet in the project to its R1 layer group. |
+| **Data Inventory Audit** | Lists every dataset the project uses in Excel: file type, location, data source and whether it is official / open data or a study result. |
 | **Create Layers from Fields** | Creates one map layer per checked field, each with its own colour ramp, in a new group beside the source |
 | **Join Attributes by Cross Reference** | Append joined fields to the target by default, then save the layer edits. Choose a temporary layer for one-to-many matches or to drop unmatched features. |
 | **Generate Field for Area or Length** | Add or refresh `Area_sqm` and `Area_Ha` on polygons, or `Length_m` and `Length_km` on lines. Updates all features and respects open edits |
@@ -40,6 +41,16 @@ When the target project is open, run Mirror Data in that window and choose **Pul
 ## Directory Sync
 
 Open **Directory Sync** from the Urban Design Setup menu or toolbar. The directory starts at the R1 project root saved by Project Setup, or the project folder. Click **Scan**. In an R1 root it scans `02 Datasets`. Only datasets no layer uses yet are listed. Files inside an R1 dataset folder, such as `03 Network`, start ticked with their group. Pick a group for the rest. **Add layers** puts the ticked datasets in their groups and creates any missing R1 group. Save the project to keep them.
+
+## Data Inventory Audit
+
+Open **Data Inventory Audit** from the Urban Design Setup menu or toolbar and click **Run audit**. The Excel file goes to `05 Exports` in an R1 project, or next to the project file. There is one row per dataset, and layers sharing a file are listed together.
+
+- **Online services:** ArcGIS REST services give their copyright text or document author. WMS and WFS give the organization in GetCapabilities. Each server is asked once, with a 15 second limit. A server that does not answer gets a note.
+- **Local files:** the data source comes from the layer metadata, then a `.xml` metadata file beside the dataset, then the most common value of a field named like `SUMBER`, `SOURCE`, `INSTANSI` or `PROVIDER`. Otherwise the cell is blank with the note *Fill data source*.
+- **Category:** files in `05 Exports`, `09 Analysis`, `10 Design` or `11 Survey` are study or analysis results. A source naming a public provider, such as a ministry, BIG, BPS, OpenStreetMap or Esri, is official or open data. Anything else is marked *Review*. The *Category basis* column says which rule applied.
+
+Blank sources and *Review* categories are highlighted yellow. Service logins are never written to the sheet.
 
 ## Create layers from fields
 

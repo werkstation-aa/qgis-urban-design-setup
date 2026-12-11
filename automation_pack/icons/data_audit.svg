@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32">
+  <title>Dataset inventory sheet</title>
+  <g stroke="#344654" stroke-width="1.4">
+    <rect x="3" y="3" width="20" height="26" rx="1.5" fill="#d6ecec"/>
+    <path d="M3 10h20M3 16h20M3 22h20M11 3v26" fill="none"/>
+    <circle cx="23" cy="22" r="5.5" fill="#edb766"/>
+  </g>
+  <path d="m27 26 4 4" stroke="#52728a" stroke-width="2.6"/>
+</svg>
