@@ -128,6 +128,8 @@ class AutomationPackPlugin:
                   "arrange.svg", self.open_arrange)
         self._add("Data Manager…", "Find shared data sources and change them together",
                   "data_manager.svg", self.open_data_manager)
+        self._add("Mirror Data…", "Copy layers and their data into a group of another project",
+                  "mirror_data.svg", self.open_mirror_data)
         self.field_layer_action = self._add(
             "Create Layers from Fields…", "Create one styled layer per field in a new group",
             "field_layers.svg", self.open_field_layers)
@@ -234,6 +236,10 @@ class AutomationPackPlugin:
     def open_data_manager(self):
         from .data_manager import DataManager
         DataManager(self.iface.mainWindow()).exec_()
+
+    def open_mirror_data(self):
+        from .mirror_data import MirrorData
+        MirrorData(self.iface, self.iface.mainWindow()).exec_()
 
     def open_cross_reference(self):
         from .scripts.QGIS_Join_Attributes_by_Crossreference import run
