@@ -13,6 +13,10 @@ from qgis.core import (
     QgsLayerTreeGroup, QgsMapLayerStyle, QgsProject, QgsProviderRegistry, QgsRasterLayer, QgsVectorLayer,
 )
 
+from .project_folders import DATASETS
+
+GROUP_FOLDER = {group: folder for folder, groups in reversed(DATASETS.items()) for group in groups}
+
 
 def file_path(layer):
     """Local file or folder dataset behind an OGR / GDAL layer, else None (services, databases, memory)."""
@@ -24,15 +28,36 @@ def file_path(layer):
     return os.path.normpath(path)
 
 
-def mirror_path(path, src_home, dst_home):
-    """Keep the path relative to the project folder; data from outside it lands in the target folder root."""
+def inside(path, folder):
     try:
-        inside = bool(src_home) and os.path.commonpath(
-            [os.path.normcase(path), os.path.normcase(os.path.normpath(src_home))]) == os.path.normcase(
-            os.path.normpath(src_home))
+        return bool(folder) and os.path.commonpath(
+            [os.path.normcase(path), os.path.normcase(os.path.normpath(folder))]) == os.path.normcase(
+            os.path.normpath(folder))
     except ValueError:  # different drives
-        inside = False
-    rel = os.path.relpath(path, src_home) if inside else os.path.basename(path)
+        return False
+
+
+def r1_root(project):
+    """R1 project root: saved by Project Setup, or the parent of a project kept in '01 QGIS Project'."""
+    root = project.readEntry("UrbanDesignSetup", "r1Root", "")[0]
+    if root and os.path.isdir(root):
+        return root
+    folder = os.path.dirname(os.path.abspath(project.fileName())) if project.fileName() else ""
+    return os.path.dirname(folder) if os.path.basename(folder) == "01 QGIS Project" else ""
+
+
+def mirror_path(path, src_home, dst_home, src_root="", dst_root="", group_path=""):
+    """R1 target: the same place under 02 Datasets, else the R1 folder named in the source path or matching the
+    layer group. Other targets: the same path relative to the project folder, or its root."""
+    if dst_root:
+        datasets = os.path.join(dst_root, "02 Datasets")
+        src_datasets = os.path.join(src_root, "02 Datasets") if src_root else ""
+        if inside(path, src_datasets):
+            return os.path.join(datasets, os.path.relpath(path, src_datasets))
+        folder = next((f for f in os.path.normpath(path).split(os.sep)[:-1] if f in DATASETS), None) or next(
+            (GROUP_FOLDER[g.strip()] for g in reversed(group_path.split("/")) if g.strip() in GROUP_FOLDER), "")
+        return os.path.join(datasets, folder, os.path.basename(path))
+    rel = os.path.relpath(path, src_home) if inside(path, src_home) else os.path.basename(path)
     return os.path.join(dst_home, rel)
 
 
@@ -86,7 +111,7 @@ def is_open_project(path):
     return bool(current) and os.path.normcase(os.path.abspath(current)) == os.path.normcase(os.path.abspath(path))
 
 
-def mirror(layers, src_home, target_file, group_path, with_style, log):
+def mirror(layers, source, target_file, group_path, with_style, log):
     """Push into target_file and save it, or pull into the open project when target_file is None
     (left unsaved). Returns the number of datasets copied."""
     if target_file and is_open_project(target_file):
@@ -105,6 +130,7 @@ def mirror(layers, src_home, target_file, group_path, with_style, log):
         if not target.fileName():
             raise ValueError("Save the open project first, so the copied data has a project folder.")
     dst_home = os.path.dirname(os.path.abspath(target.fileName()))
+    src_home, src_root, dst_root = source.homePath(), r1_root(source), r1_root(target)
     group = find_or_make_group(target.layerTreeRoot(), group_path)
     registry = QgsProviderRegistry.instance()
     copied = {}  # one copy per dataset, shared by all its layers
@@ -113,7 +139,7 @@ def mirror(layers, src_home, target_file, group_path, with_style, log):
         if path:
             key = os.path.normcase(path)
             if key not in copied:
-                dest = mirror_path(path, src_home, dst_home)
+                dest = mirror_path(path, src_home, dst_home, src_root, dst_root, group_path)
                 os.makedirs(os.path.dirname(dest), exist_ok=True)
                 log(("Copied " if copy_dataset(path, dest) else "Kept existing ") + dest)
                 copied[key] = dest
@@ -208,6 +234,7 @@ class MirrorData(QDialog):
         self.rows = []  # before the source project goes: its layers die with it
         self.layers.clear()
         self.source = None
+        self.dst_root = ""
         self.target.clear()
         self.group.clear()
         self.project_label.setText("Source project" if self.pull() else "Target project")
@@ -236,6 +263,7 @@ class MirrorData(QDialog):
             self.fill_layers(project, set())
             self.source = project
         else:
+            self.dst_root = r1_root(project)
             self.group.clear()
             self.group.addItems(group_paths(project.layerTreeRoot()))
         self.preview()
@@ -250,17 +278,18 @@ class MirrorData(QDialog):
         elif self.pull() and not home:
             text = "Save the open project first, so the copied data has a project folder."
         else:
+            root = r1_root(QgsProject.instance()) if self.pull() else self.dst_root
+            where = (f"the matching R1 folder under {os.path.join(root, '02 Datasets')}" if root else
+                     f"{home}, keeping its folder path relative to the project folder")
             text = (f"{len(layers)} layer{'s' * (len(layers) != 1)}, {len(datasets)} "
-                    f"dataset{'s' * (len(datasets) != 1)} to copy into "
-                    f"{home}. Data keeps its folder path relative to the project folder.")
+                    f"dataset{'s' * (len(datasets) != 1)} to copy into {where}.")
         self.status.setText(text)
         self.apply.setEnabled(bool(layers and target and self.group.currentText().strip()))
 
     def submit(self):
         lines = []
         try:
-            src_home = self.source.homePath() if self.pull() else QgsProject.instance().homePath()
-            n = mirror(self.selected(), src_home, None if self.pull() else self.target.text(),
+            n = mirror(self.selected(), self.source if self.pull() else QgsProject.instance(), None if self.pull() else self.target.text(),
                        self.group.currentText(), self.style.isChecked(), lines.append)
         except Exception as error:
             self.log.setText("\n".join(lines))
