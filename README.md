@@ -6,7 +6,7 @@ Urban design project tools in one QGIS plugin, under the **Urban Design Setup** 
 |---|---|
 | **Project Setup** | Builds the standard layer tree, adds basemaps, live Indonesian datasets (ArcGIS REST), OSM local roads and QML styles |
 | **Project Arrange** | Sorts the loaded layers into the setup tree and styles them |
-| **Data Manager** | Finds layers sharing a file, service URL or source folder. Select the layers and a replacement to relink them together. |
+| **Data Manager** | Finds layers sharing a file, service URL or source folder. Select the layers and a replacement to relink them together. Also lists temporary and missing layers to review before removing them. |
 | **Mirror Data** | Copies the ticked layers into a group of another project and their data files into that project's folder, keeping the folder path relative to the project. A dataset used by several layers is copied once. Optionally brings each layer's symbology. Push to another project, or pull into the open one. |
 | **Directory Sync** | Scans a folder and adds every dataset not yet in the project to its R1 layer group. |
 | **Data Inventory Audit** | Lists every dataset the project uses in Excel: file type, location, data source and whether it is official / open data or a study result. |
@@ -30,7 +30,11 @@ Requires QGIS 3.22 or newer.
 
 ## Data Manager
 
-Data Manager is available from the Urban Design Setup menu and toolbar. File and folder matching covers local OGR vector and GDAL raster sources. Folder changes retain filenames. URL matching covers layers with the same decoded WMS, WFS or ArcGIS service URL. Replacement datasets must support the existing sublayers, geometry and fields. Save the project to keep the new links.
+Data Manager is available from the Urban Design Setup menu and toolbar.
+
+**Relink:** file and folder matching covers local OGR vector and GDAL raster sources. Folder changes retain filenames. URL matching covers layers with the same decoded WMS, WFS or ArcGIS service URL. Replacement datasets must support the existing sublayers, geometry and fields. Save the project to keep the new links.
+
+**Clean up:** lists temporary layers (scratch layers and files in the system temp folder) and missing layers (sources QGIS cannot open or files no longer on disk). Nothing starts ticked. Tick the layers to drop and click **Remove selected**, then confirm. Only ticked layers visible under the current filter are removed. Files on disk are never deleted and the project is not saved for you. A missing layer may only be on a disconnected drive or an offline service, so check before removing it. Features in a scratch layer cannot be recovered; save the layer to a file first to keep them. Layers being edited cannot be ticked.
 
 ## Mirror Data
 

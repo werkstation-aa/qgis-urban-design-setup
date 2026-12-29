@@ -126,7 +126,7 @@ class AutomationPackPlugin:
                   "setup.svg", self.open_setup)
         self._add("Project Arrange…", "Sort the loaded layers into the project setup tree and style them",
                   "arrange.svg", self.open_arrange)
-        self._add("Data Manager…", "Find shared data sources and change them together",
+        self._add("Data Manager…", "Relink shared data sources, and review temporary and missing layers",
                   "data_manager.svg", self.open_data_manager)
         self._add("Mirror Data…", "Copy layers and their data into a group of another project",
                   "mirror_data.svg", self.open_mirror_data)
@@ -239,7 +239,7 @@ class AutomationPackPlugin:
 
     def open_data_manager(self):
         from .data_manager import DataManager
-        DataManager(self.iface.mainWindow()).exec_()
+        DataManager(self.iface, self.iface.mainWindow()).exec_()
 
     def open_mirror_data(self):
         from .mirror_data import MirrorData
