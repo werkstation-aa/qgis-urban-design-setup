@@ -72,7 +72,7 @@ Right-click a point, line or polygon layer and choose **Create Layers from Field
 | `land_use_population_plugin/` | Land Use Population |
 | `lup_tables_plugin/` | Standalone Export Land Use plugin (older packaging) |
 | `_tools/` | Build scripts: `build_pack_zip.py` builds the pack; the others build the standalone plugins |
-| `docs/` | GORUT Field Atlas, a showcase page of the tools |
+| `docs/` | Field Atlas, a showcase page of the tools |
 | `_archive/` | Superseded scripts, kept for reference |
 
 ## Build the plugin zip

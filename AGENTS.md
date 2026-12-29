@@ -16,7 +16,7 @@ Tool list and install steps for users are in [README.md](README.md). This file r
 | `lup_tables_plugin/` | Standalone Export Land Use shell (older packaging) |
 | `_tools/` | Build scripts, run from the repo root |
 | `dist/` | Built zips (generated, not tracked) |
-| `docs/` | GORUT Field Atlas showcase page |
+| `docs/` | Field Atlas showcase page (`Field_Atlas.html`) |
 | `anti-slop/` | Audit reports written by the antislop skill |
 | `_archive/` | Superseded scripts; nothing imports them |
 
